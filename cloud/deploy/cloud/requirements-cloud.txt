@@ -1,0 +1,30 @@
+fastapi>=0.110
+uvicorn[standard]>=0.29
+sse-starlette>=2.0
+python-multipart>=0.0.9
+pydantic>=2.7
+pydantic-settings>=2.2
+email-validator>=2.1
+sqlalchemy[asyncio]>=2.0
+asyncpg>=0.29
+alembic>=1.13
+psycopg2-binary>=2.9
+redis>=5.0
+rq>=1.16
+passlib[bcrypt]>=1.7
+bcrypt>=4.0,<5
+pyjwt>=2.8
+boto3>=1.34
+playwright==1.48.0
+pyotp>=2.9
+segno>=1.6
+cryptography>=41.0
+
+# Optional — second-pass fingerprinting (1400+ fingerprints, offline, versions)
+wappalyzer-python3>=0.0.11
+# Optional — context-aware SQL tamper framework with per-WAF scripts
+# https://pypi.org/project/sqlmap-tamper-framework/
+sqlmap-tamper-framework>=2.1.0
+# Extra SAST tools (installed via the worker image; declared here
+# for pip-installable ones)
+bandit>=1.7

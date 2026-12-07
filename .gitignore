@@ -1,0 +1,116 @@
+# ====================================================================
+# Secrets and environment — NEVER COMMIT
+# ====================================================================
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials.json
+auth-config*.yml
+!auth-config.example.yaml
+
+# ====================================================================
+# Python
+# ====================================================================
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+dist/
+*.egg-info/
+.installed.cfg
+*.egg
+.venv/
+venv/
+env/
+ENV/
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# ====================================================================
+# Node
+# ====================================================================
+node_modules/
+web/dist/
+web/build/
+npm-debug.log*
+yarn-error.log*
+
+# ====================================================================
+# Caches
+# ====================================================================
+.sast_cache/
+.dast_sca_cache/
+.cache/
+
+# ====================================================================
+# Scan artifacts — outputs, not source
+# ====================================================================
+reports/
+combined.json
+scan-*.json
+scan-*.pdf
+sast_report_*.pdf
+sast_report_*.json
+dast_report_*.pdf
+dast_report_*.json
+*_test.pdf
+logo_test.pdf
+
+# ====================================================================
+# Large binaries — rebuild with Docker, don't commit
+# ====================================================================
+cloud/deploy/cloud/bin/
+*.tar.gz
+*.tgz
+*.zip
+!cloud/**.zip
+
+# ====================================================================
+# IDE
+# ====================================================================
+.vscode/
+.idea/
+*.swp
+*.swo
+.vs/
+
+# ====================================================================
+# OS
+# ====================================================================
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ====================================================================
+# Development-only scripts and temp files
+# ====================================================================
+bootstrap_*.py
+fix_*.py
+patch[0-9]*.py
+bootstrap/*
+test_correlation.py
+test_logo.py
+test_llm_groq.py
+diag_minio.py
+migrate_reports.py
+reset_pw.py
+make_cli_test.py
+cookies.txt
+token.txt
+login.json
+resend.json
+override.json
+dast.json
+dast_blocked.json
+blocked.json
+global_config.json
+requirements.txt.bak
+tests/_raw_response.html
+tests/_rendered_dom.html

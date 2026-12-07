@@ -1,0 +1,35 @@
+FROM python:3.11-slim
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PYTHONPATH=/app
+
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        build-essential \
+        libpq-dev \
+        curl \
+    && rm -rf /var/lib/apt/lists/*
+
+# --- Base scanner dependencies (from pyproject.toml) ---
+COPY pyproject.toml ./
+COPY core/        ./core/
+COPY shared/      ./shared/
+COPY sast/        ./sast/
+COPY dast/        ./dast/
+COPY correlation/ ./correlation/
+COPY config/      ./config/
+COPY cloud/       ./cloud/
+
+RUN pip install --upgrade pip \
+    && pip install -e .
+
+# --- Cloud platform dependencies (explicit list) ---
+COPY cloud/deploy/cloud/requirements-cloud.txt ./requirements-cloud.txt
+RUN pip install -r requirements-cloud.txt
+
+EXPOSE 8000
+
+CMD ["uvicorn", "cloud.main:app", "--host", "0.0.0.0", "--port", "8000"]

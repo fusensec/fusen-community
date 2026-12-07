@@ -1,0 +1,47 @@
+rules:
+  - id: python-auth-hardcoded-credentials
+    languages: [python]
+    severity: HIGH
+    message: >-
+      Hardcoded credential in authentication-related code. Use
+      environment variables or a secret manager.
+    metadata:
+      cwe: ["CWE-798"]
+      owasp: ["A07:2021"]
+      category: security
+    patterns:
+      - pattern: |
+          $VAR = "..."
+      - metavariable-regex:
+          metavariable: $VAR
+          regex: "(?i)(password|passwd|pwd|api_?key|secret|token|auth)"
+
+  - id: python-sql-string-format
+    languages: [python]
+    severity: HIGH
+    message: >-
+      SQL query built with string formatting. Use a parameterized
+      query (cursor.execute with a tuple of parameters).
+    metadata:
+      cwe: ["CWE-89"]
+      owasp: ["A03:2021"]
+      category: security
+    patterns:
+      - pattern-either:
+          - pattern: $CUR.execute("..." % ...)
+          - pattern: $CUR.execute("...".format(...))
+          - pattern: $CUR.execute(f"...{$VAR}...")
+          - pattern: $CUR.execute("..." + $VAR + ...)
+
+  - id: python-requests-no-verify
+    languages: [python]
+    severity: MEDIUM
+    message: >-
+      requests call with verify=False disables TLS certificate
+      verification. This makes the connection vulnerable to MITM.
+    metadata:
+      cwe: ["CWE-295"]
+      owasp: ["A02:2021"]
+      category: security
+    patterns:
+      - pattern: requests.$METHOD(..., verify=False, ...)

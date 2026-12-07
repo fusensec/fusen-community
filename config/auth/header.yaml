@@ -1,0 +1,7 @@
+# Arbitrary request headers (API keys, custom auth schemes).
+#   export API_KEY='...'
+auth:
+  type: header
+  headers:
+    X-API-Key: "${env:API_KEY}"
+    X-Tenant-ID: "acme"

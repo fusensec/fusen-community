@@ -1,0 +1,17 @@
+User-agent: *
+Allow: /
+
+# Authenticated app — no value in indexing
+Disallow: /admin
+Disallow: /account
+Disallow: /scans
+Disallow: /dashboard
+Disallow: /survey/
+Disallow: /reset-password
+Disallow: /verify-email
+Disallow: /forgot-password
+
+# API — never index
+Disallow: /api/
+
+Sitemap: https://fusen.dev/sitemap.xml

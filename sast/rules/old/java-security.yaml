@@ -1,0 +1,30 @@
+rules:
+  - id: java-sql-string-concat
+    languages: [java]
+    severity: HIGH
+    message: >-
+      SQL query built with string concatenation. Use PreparedStatement.
+    metadata:
+      cwe: ["CWE-89"]
+      owasp: ["A03:2021"]
+      category: security
+    patterns:
+      - pattern-either:
+          - pattern: $STMT.executeQuery("..." + $VAR + ...)
+          - pattern: $STMT.executeUpdate("..." + $VAR + ...)
+          - pattern: $STMT.execute("..." + $VAR + ...)
+
+  - id: java-auth-hardcoded
+    languages: [java]
+    severity: HIGH
+    message: >-
+      Hardcoded credential.
+    metadata:
+      cwe: ["CWE-798"]
+      owasp: ["A07:2021"]
+      category: security
+    patterns:
+      - pattern: String $VAR = "...";
+      - metavariable-regex:
+          metavariable: $VAR
+          regex: "(?i)(password|secret|api_?key|token)"

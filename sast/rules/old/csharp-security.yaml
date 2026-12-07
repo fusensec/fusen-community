@@ -1,0 +1,84 @@
+rules:
+  # ------------------------------------------------------------------
+  # .NET / C# — authentication, injection, and unsafe APIs that the
+  # default Semgrep packs cover weakly.
+  # ------------------------------------------------------------------
+  - id: csharp-auth-hardcoded-credentials
+    languages: [csharp]
+    severity: HIGH
+    message: >-
+      Hardcoded credential in authentication code. Move the value
+      to an environment variable or .NET user-secrets.
+    metadata:
+      cwe: ["CWE-798"]
+      owasp: ["A07:2021"]
+      category: security
+    patterns:
+      - pattern-either:
+          - pattern: new NetworkCredential("$USER", "$PASS")
+          - pattern: new SqlCredential("$USER", $SECURE)
+          - pattern: new SqlConnection("...Password=$PASS...")
+          - pattern: new SqlConnection("...User Id=$USER;Password=$PASS...")
+    options:
+      csharp: true
+
+  - id: csharp-sql-string-interpolation
+    languages: [csharp]
+    severity: HIGH
+    message: >-
+      SQL command built with string concatenation or interpolation.
+      Use SqliteParameter / SqlParameter (prepared statements).
+    metadata:
+      cwe: ["CWE-89"]
+      owasp: ["A03:2021"]
+      category: security
+    patterns:
+      - pattern-either:
+          - pattern: $CMD.CommandText = $X + $Y + ...
+          - pattern: $CMD.CommandText = $"....{$VAR}...."
+          - pattern: $CMD.CommandText = string.Format("...", ...)
+    options:
+      csharp: true
+
+  # ------------------------------------------------------------------
+  # Cookie flags.
+  #
+  # Semgrep's object-initializer matching is whitespace-sensitive and
+  # requires every field in the initializer to match. We match the
+  # constructor call directly and rely on the fact that the
+  # initializer follows in the same statement. This produces a small
+  # number of false positives when a cookie IS given the flag, but
+  # it never crashes Semgrep.
+  # ------------------------------------------------------------------
+  - id: csharp-cookie-created
+    languages: [csharp]
+    severity: MEDIUM
+    message: >-
+      HttpCookie created. Verify the Secure and HttpOnly flags are
+      set on the initializer: `new HttpCookie(...) { Secure = true,
+      HttpOnly = true }`.
+    metadata:
+      cwe: ["CWE-614", "CWE-1004"]
+      owasp: ["A02:2021"]
+      category: security
+    patterns:
+      - pattern: new HttpCookie($NAME, $VALUE)
+    options:
+      csharp: true
+
+  - id: csharp-binaryformatter-deserialize
+    languages: [csharp]
+    severity: CRITICAL
+    message: >-
+      BinaryFormatter.Deserialize on untrusted input. Replace with
+      System.Text.Json or another safe deserializer.
+    metadata:
+      cwe: ["CWE-502"]
+      owasp: ["A08:2021"]
+      category: security
+    patterns:
+      - pattern-either:
+          - pattern: (new BinaryFormatter()).Deserialize($MS)
+          - pattern: $BF.Deserialize($MS)
+    options:
+      csharp: true

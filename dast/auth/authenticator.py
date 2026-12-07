@@ -1,0 +1,311 @@
+"""Applies auth to a live browser context.
+
+Call sequence:
+
+  1. ``apply()``  — establish the authenticated session. For
+                     form-based logins this navigates, fills, and
+                     submits. For cookie/bearer/basic/header, this
+                     injects the credentials into the context.
+  2. ``verify()`` — confirm that the session is authenticated.
+                     Called separately so the caller can decide
+                     whether a verification failure should abort
+                     the scan.
+
+The context is shared with the crawler. Once ``apply()`` returns,
+every subsequent request from every page in the crawl carries the
+authenticated session.
+
+Failure modes
+-------------
+Form login:
+  * Wrong credentials   -> success selector absent, URL check fails
+  * CSRF token missing  -> no error, form submits without token,
+                          most servers reject; success check fails
+  * MFA prompt not scripted -> URL stays on MFA page, success
+                          check fails
+
+Cookie / bearer / basic / header:
+  * Wrong value         -> server rejects, first crawl request
+                          redirects to login, success check fails
+"""
+from __future__ import annotations
+
+import base64
+import logging
+from typing import Optional
+
+from playwright.async_api import BrowserContext, Page
+
+from core.exceptions import ConfigError
+
+from .config import AuthConfig, LoginConfig
+from .steps import StepExecutor
+
+logger = logging.getLogger(__name__)
+
+
+class Authenticator:
+    """Applies an ``AuthConfig`` to a Playwright context."""
+
+    def __init__(self, config: AuthConfig) -> None:
+        if not config.is_configured():
+            raise ConfigError("Authenticator requires a configured AuthConfig.")
+        self.config = config
+        self._executor = StepExecutor()
+
+    # ----------------------------------------------------------------
+    async def apply(
+        self, page: Page, context: BrowserContext,
+    ) -> None:
+        """Establish the authenticated session."""
+        t = self.config.type
+        if t == "form":
+            await self._apply_form(page)
+        elif t == "cookie":
+            await self._apply_cookie(context)
+        elif t == "bearer":
+            await self._apply_bearer(context)
+        elif t == "basic":
+            await self._apply_basic(context)
+        elif t == "header":
+            await self._apply_header(context)
+        else:
+            raise ConfigError(f"Unhandled auth type: {t}")
+
+    # ----------------------------------------------------------------
+    async def verify(self, page: Page) -> None:
+        """Confirm the session is authenticated.
+
+        Uses the ``login.success`` block. If neither indicator is
+        set, logs a warning and returns — the scan proceeds, but
+        the config author should add a success check.
+
+        Raises ``ConfigError`` if a configured success check fails.
+        """
+        login = self.config.login
+        if self.config.type != "form" or login is None:
+            # For non-form auth we cannot verify without a probe
+            # request, which the crawler will perform naturally.
+            return
+
+        if login.success_url_contains:
+            current = page.url
+            if login.success_url_contains not in current:
+                raise ConfigError(
+                    f"Auth verification failed: URL {current!r} "
+                    f"does not contain "
+                    f"{login.success_url_contains!r}."
+                )
+
+        if login.success_selector:
+            try:
+                await page.wait_for_selector(
+                    login.success_selector, timeout=5000,
+                )
+            except Exception as e:
+                raise ConfigError(
+                    f"Auth verification failed: selector "
+                    f"{login.success_selector!r} not found. {e}"
+                ) from e
+
+        if (
+            not login.success_url_contains
+            and not login.success_selector
+        ):
+            logger.warning(
+                "Auth config has no success indicator. The scan "
+                "will proceed, but treat the report as unverified "
+                "until a success check is added."
+            )
+
+    # ----------------------------------------------------------------
+    async def _apply_form(self, page: Page) -> None:
+        login = self.config.login
+        assert login is not None
+
+        logger.info("Auth: navigating to %s", login.url)
+        await page.goto(login.url, wait_until="domcontentloaded")
+
+        # Read CSRF token from the page, if configured.
+        if login.csrf_selector and login.csrf_field:
+            try:
+                token = await page.get_attribute(
+                    login.csrf_selector, "value",
+                )
+                if token:
+                    login.fields[login.csrf_field] = token
+                    logger.debug(
+                        "Auth: CSRF token captured into %s",
+                        login.csrf_field,
+                    )
+                else:
+                    logger.warning(
+                        "Auth: CSRF selector %r matched but had no "
+                        "value attribute.",
+                        login.csrf_selector,
+                    )
+            except Exception as e:
+                logger.warning(
+                    "Auth: could not read CSRF token: %s", e,
+                )
+
+        # Fill the fields. We try name=, id=, then the raw selector.
+        for field, value in login.fields.items():
+            selector = await self._find_field_selector(page, field)
+            try:
+                await page.fill(selector, value)
+            except Exception as e:
+                raise ConfigError(
+                    f"Auth: could not fill field {field!r} "
+                    f"(selector {selector!r}): {e}"
+                ) from e
+
+        # Submit.
+        if login.submit_selector:
+            await page.click(login.submit_selector)
+        else:
+            # Press Enter in the last filled field. Most login forms
+            # submit on Enter; those that don't will leave us on the
+            # same page and the success check will catch it.
+            last_field = list(login.fields)[-1]
+            selector = await self._find_field_selector(
+                page, last_field,
+            )
+            await page.press(selector, "Enter")
+
+        # Give the server a moment.
+        try:
+            await page.wait_for_load_state(
+                "networkidle", timeout=10000,
+            )
+        except Exception:
+            pass
+
+        # Run post-submit scripted steps.
+        if login.steps:
+            await self._executor.run_all(page, login.steps)
+
+    # ----------------------------------------------------------------
+    # Semantic field resolution. Config keys are *roles*, not HTML
+    # names: an operator should be able to write `username` /
+    # `password` and have the right inputs filled even when the page
+    # uses `txtUser`, `loginField`, `pass`, etc.
+    # ----------------------------------------------------------------
+    _PASSWORD_HINTS = (
+        "password", "passwd", "pass", "pwd", "secret",
+    )
+    _USERNAME_HINTS = (
+        "username", "user", "login", "email", "e-mail", "mail",
+        "account", "identifier", "userid",
+    )
+
+    def _field_role(self, field: str) -> str:
+        key = (field or "").lower()
+        if any(h in key for h in self._PASSWORD_HINTS):
+            return "password"
+        if any(h in key for h in self._USERNAME_HINTS):
+            return "username"
+        return ""
+
+    async def _find_field_selector(
+        self, page: Page, field: str,
+    ) -> str:
+        """Return a selector for ``field``.
+
+        Order of attempts:
+          1. literal ``[name=X]`` / ``#X`` / raw selector (backward
+             compatible with configs that already name the HTML field);
+          2. semantic role detection — password / username inputs
+             scoped to the form that contains the password field, then
+             page-wide fallbacks.
+
+        This is what makes `fields: {username: u, password: p}` work
+        against any login form regardless of its input names.
+        """
+        exact = [
+            f'[name="{field}"]',
+            f"#{field}",
+            field,
+        ]
+        for selector in exact:
+            try:
+                if await page.locator(selector).count() > 0:
+                    return selector
+            except Exception:
+                continue
+
+        role = self._field_role(field)
+        if role:
+            form = 'form:has(input[type="password"]) '
+            if role == "password":
+                semantic = [
+                    form + 'input[type="password"]:visible',
+                    'input[type="password"]:visible',
+                    form + 'input[type="password"]',
+                    'input[type="password"]',
+                    'input[name*="pass" i]:visible',
+                ]
+            else:
+                semantic = [
+                    form + 'input[autocomplete="username"]:visible',
+                    form + 'input[type="email"]:visible',
+                    form + 'input[name*="user" i]:visible',
+                    form + 'input[type="text"]:visible',
+                    'input[autocomplete="username"]:visible',
+                    'input[type="email"]:visible',
+                    'input[type="text"]:visible',
+                ]
+            for selector in semantic:
+                try:
+                    if await page.locator(selector).count() > 0:
+                        logger.info(
+                            "Auth: resolved %r (%s) to %s",
+                            field, role, selector,
+                        )
+                        return selector
+                except Exception:
+                    continue
+
+        logger.warning(
+            "Auth: no selector matched field %r; using "
+            "[name=%r] anyway.", field, field,
+        )
+        return f'[name="{field}"]'
+
+    # ----------------------------------------------------------------
+    async def _apply_cookie(self, context: BrowserContext) -> None:
+        cookies = [c.to_playwright() for c in self.config.cookies]
+        logger.info("Auth: injecting %d cookie(s)", len(cookies))
+        await context.add_cookies(cookies)
+
+    async def _apply_bearer(self, context: BrowserContext) -> None:
+        header_name = self.config.header_name or "Authorization"
+        value = self.config.bearer_token
+        if not value.lower().startswith("bearer "):
+            value = f"Bearer {value}"
+        logger.info(
+            "Auth: setting %s header", header_name,
+        )
+        await context.set_extra_http_headers({
+            header_name: value,
+        })
+
+    async def _apply_basic(self, context: BrowserContext) -> None:
+        raw = (
+            f"{self.config.basic_username}:"
+            f"{self.config.basic_password}"
+        ).encode("utf-8")
+        token = base64.b64encode(raw).decode("ascii")
+        logger.info("Auth: setting Authorization: Basic")
+        await context.set_extra_http_headers({
+            "Authorization": f"Basic {token}",
+        })
+
+    async def _apply_header(self, context: BrowserContext) -> None:
+        logger.info(
+            "Auth: setting %d custom header(s)",
+            len(self.config.headers),
+        )
+        await context.set_extra_http_headers(
+            dict(self.config.headers)
+        )

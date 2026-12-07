@@ -1,0 +1,12 @@
+# Inject an already-obtained session cookie (browser devtools -> cookies).
+#   export SESSION_COOKIE='<cookie value>'
+auth:
+  type: cookie
+  cookies:
+    - name: JSESSIONID
+      value: "${env:SESSION_COOKIE}"
+      domain: "app.example.com"
+      path: "/"
+      secure: true
+      http_only: true
+      same_site: "Lax"

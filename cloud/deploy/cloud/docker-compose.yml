@@ -1,0 +1,250 @@
+name: securityscanner-cloud
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${SCANNER_DB_USER:-scanner}
+      POSTGRES_PASSWORD: ${SCANNER_DB_PASSWORD:?set SCANNER_DB_PASSWORD}
+      POSTGRES_DB: ${SCANNER_DB_NAME:-scanner}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    #ports:
+      #- "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${SCANNER_DB_USER:-scanner} -d ${SCANNER_DB_NAME:-scanner}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    #ports:
+      #- "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  minio:
+    image: cgr.dev/chainguard/minio:latest
+    restart: unless-stopped
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${SCANNER_S3_ACCESS_KEY}
+      MINIO_ROOT_PASSWORD:  ${SCANNER_S3_SECRET_KEY}
+    volumes:
+      - minio_data:/data
+    #ports:
+      #- "9000:9000"
+      #- "9001:9001"
+
+  api:
+    build:
+      context: ../../..
+      dockerfile: cloud/deploy/cloud/Dockerfile.api
+    image: securityscanner-cloud-api:latest
+    restart: unless-stopped
+    env_file:
+      - .env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_started
+    #ports:
+      #- "8000:8000"
+    volumes:
+      - ../../:/app/cloud
+      - ../../../core:/app/core
+      - ../../../shared:/app/shared
+      - ../../../correlation:/app/correlation
+      - ../../../config:/app/config
+      - ../../../sast:/app/sast
+      - ../../../dast:/app/dast
+      - ../../../pyproject.toml:/app/pyproject.toml:ro
+    command: >
+      sh -c "alembic -c /app/cloud/deploy/cloud/alembic.ini upgrade head &&
+             uvicorn cloud.main:app --host 0.0.0.0 --port 8000 --proxy-headers --reload"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+  web:
+    build:
+      context: ../../../web
+      dockerfile: Dockerfile
+    image: securityscanner-cloud-web:latest
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "3000:80"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/healthz"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+      
+  worker:
+    build:
+      context: ../../..
+      dockerfile: cloud/deploy/cloud/Dockerfile.worker
+      args:
+        SKIP_SEMGREP_PRO: ${SKIP_SEMGREP_PRO:-0}
+        SEMGREP_APP_TOKEN: ${SEMGREP_APP_TOKEN:-}
+    image: securityscanner-cloud-worker:latest
+    restart: unless-stopped
+    env_file:
+      - .env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_started
+    volumes:
+      - ../../:/app/cloud
+      - ../../../core:/app/core
+      - ../../../shared:/app/shared
+      - ../../../correlation:/app/correlation
+      - ../../../config:/app/config
+      - ../../../sast:/app/sast
+      - ../../../dast:/app/dast
+      - ../../../pyproject.toml:/app/pyproject.toml:ro
+      - trivy_cache:/var/lib/trivy
+      - scanner_data:/app/data
+      - nuclei_templates:/opt/nuclei-templates
+
+  scheduler:
+    build:
+      context: ../../..
+      dockerfile: cloud/deploy/cloud/Dockerfile.worker
+      args:
+        SKIP_SEMGREP_PRO: ${SKIP_SEMGREP_PRO:-0}
+        SEMGREP_APP_TOKEN: ${SEMGREP_APP_TOKEN:-}
+    image: securityscanner-cloud-worker:latest
+    restart: unless-stopped
+    env_file:
+      - .env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_started
+        
+    volumes:
+      - ../../:/app/cloud
+      - ../../../pyproject.toml:/app/pyproject.toml:ro
+    command: >
+      sh -c "python -m cloud.worker.scheduler"
+
+  # Periodic refresh of Trivy DB, Retire DB, Nuclei templates and the
+  # vendored payload index. No-op when SCANNER_AIRGAP=true.
+  data-refresh:
+    build:
+      context: ../../..
+      dockerfile: cloud/deploy/cloud/Dockerfile.worker
+      args:
+        SKIP_SEMGREP_PRO: ${SKIP_SEMGREP_PRO:-0}
+        SEMGREP_APP_TOKEN: ${SEMGREP_APP_TOKEN:-}
+    image: securityscanner-cloud-worker:latest
+    restart: unless-stopped
+    env_file:
+      - .env
+    depends_on:
+      redis:
+        condition: service_healthy
+    volumes:
+      - ../../:/app/cloud
+      - ../../../pyproject.toml:/app/pyproject.toml:ro
+      - ../../../dast:/app/dast
+      - trivy_cache:/var/lib/trivy
+      - scanner_data:/app/data
+      - nuclei_templates:/opt/nuclei-templates
+    command: ["python", "-m", "cloud.worker.data_refresh"]
+
+  # ====================================================================
+  # OOB collaborator (out-of-band DAST testing) — OPTIONAL
+  # ====================================================================
+  # Commented out by default. Uncomment to enable OOB testing in
+  # cloud DAST scans. Requires:
+  #
+  #   1. A public-facing IP reachable on DNS (53/tcp+udp), HTTP (80),
+  #      and HTTPS (443) by the targets you scan.
+  #   2. A domain whose NS records delegate to this IP. See the
+  #      README for delegation instructions.
+  #   3. SCANNER_OOB_* variables set in .env (see .env.example).
+  #
+  # Because the worker reaches the collaborator over the Docker
+  # network, use the service name "oob" as the server_url host:
+  #   SCANNER_OOB_SERVER_URL=http://oob:9443
+  #
+  # If the collaborator runs on a separate host (recommended for
+  # production), delete this service entirely and point
+  # SCANNER_OOB_SERVER_URL at the external host instead.
+  # ====================================================================
+  # oob:
+  #   image: projectdiscovery/interactsh-server:latest
+  #   restart: unless-stopped
+  #   command:
+  #     - "-ip"
+  #     - "${SCANNER_OOB_PUBLIC_IP:?set SCANNER_OOB_PUBLIC_IP}"
+  #     - "-domain"
+  #     - "${SCANNER_OOB_DOMAIN:?set SCANNER_OOB_DOMAIN}"
+  #   ports:
+  #     - "53:53/tcp"
+  #     - "53:53/udp"
+  #     - "80:80"
+  #     - "443:443"
+  #     - "127.0.0.1:9443:9443"
+  #   healthcheck:
+  #     test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9443/"]
+  #     interval: 30s
+  #     timeout: 5s
+  #     retries: 3
+  #     start_period: 20s
+
+  # Real Interactsh server for Nuclei OAST. Opt-in via
+  #   docker compose --profile interactsh up -d interactsh
+  # Stop the custom oob_server.py first — both need 53/80/443.
+  interactsh:
+    image: projectdiscovery/interactsh-server:latest
+    profiles: ["interactsh"]
+    restart: unless-stopped
+    command:
+      - "-ip"
+      - "${OAST_PUBLIC_IP:-}"
+      - "-d"
+      - "${OAST_DOMAIN:-}"
+      - "-t"
+      - "${OAST_AUTH_TOKEN:-}"
+      - "-sa"          # skip ACME for the test; API is HTTP on 9443
+    ports:
+      - "53:53/tcp"
+      - "53:53/udp"
+      - "80:80"
+      - "443:443"
+      - "9443:9443"
+
+volumes:
+  pg_data:
+  redis_data:
+  minio_data:
+  trivy_cache:
+  scanner_data:
+  nuclei_templates:

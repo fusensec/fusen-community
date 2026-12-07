@@ -1,0 +1,141 @@
+"""Scripted browser steps for login flows.
+
+A ``steps`` list lets the auth config script arbitrary browser
+interactions after the initial form submit. This is how MFA
+prompts, SSO redirects, and OAuth/OIDC consent screens are
+handled: the config author writes out the sequence once, and the
+scanner replays it before every crawl.
+
+Supported step types:
+
+  fill          fill a field with a value
+  click         click a selector
+  select        select an option in a dropdown
+  check         check a checkbox
+  press         press a keyboard key on a field
+  navigate      go to a URL
+  wait          sleep for a fixed duration
+  wait_for      wait for a selector to appear
+  expect_url    wait until the page URL contains a string
+
+Each step is a map with a ``type`` and any fields that type needs.
+Unknown step types raise ``ConfigError`` at load time, not at
+runtime — a typo in a step type should fail the scan before the
+browser launches.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+from dataclasses import dataclass
+from typing import Any, List
+
+from playwright.async_api import Page
+
+from core.exceptions import ConfigError
+
+logger = logging.getLogger(__name__)
+
+
+_STEP_TYPES = {
+    "fill", "click", "select", "check", "press",
+    "navigate", "wait", "wait_for", "expect_url",
+}
+
+
+@dataclass
+class StepConfig:
+    type: str = ""
+    selector: str = ""
+    value: str = ""
+    url: str = ""
+    key: str = ""
+    timeout_ms: int = 5000
+
+
+def parse_steps(raw: Any) -> List[StepConfig]:
+    """Validate and convert the raw YAML ``steps`` list."""
+    if not raw:
+        return []
+    if not isinstance(raw, list):
+        raise ConfigError("auth.login.steps must be a list.")
+    out: List[StepConfig] = []
+    for i, entry in enumerate(raw, 1):
+        if not isinstance(entry, dict):
+            raise ConfigError(
+                f"auth.login.steps[{i}] must be a map."
+            )
+        step_type = str(entry.get("type", "")).strip().lower()
+        if step_type not in _STEP_TYPES:
+            raise ConfigError(
+                f"auth.login.steps[{i}].type {step_type!r} is not "
+                f"supported. Valid: {', '.join(sorted(_STEP_TYPES))}"
+            )
+        out.append(StepConfig(
+            type=step_type,
+            selector=str(entry.get("selector", "")),
+            value=str(entry.get("value", "")),
+            url=str(entry.get("url", "")),
+            key=str(entry.get("key", "Enter")),
+            timeout_ms=int(entry.get("timeout_ms", 5000)),
+        ))
+    return out
+
+
+class StepExecutor:
+    """Runs a list of steps against a live Playwright page."""
+
+    async def run_all(
+        self, page: Page, steps: List[StepConfig],
+    ) -> None:
+        for i, step in enumerate(steps, 1):
+            logger.debug(
+                "Auth step %d/%d: %s selector=%r",
+                i, len(steps), step.type, step.selector,
+            )
+            try:
+                await self._run_one(page, step)
+            except Exception as e:
+                raise ConfigError(
+                    f"Auth step {i} ({step.type}) failed: {e}"
+                ) from e
+
+    async def _run_one(self, page: Page, step: StepConfig) -> None:
+        if step.type == "fill":
+            await page.fill(step.selector, step.value)
+
+        elif step.type == "click":
+            await page.click(step.selector)
+
+        elif step.type == "select":
+            await page.select_option(step.selector, step.value)
+
+        elif step.type == "check":
+            await page.check(step.selector)
+
+        elif step.type == "press":
+            await page.press(step.selector, step.key)
+
+        elif step.type == "navigate":
+            await page.goto(
+                step.url, wait_until="domcontentloaded",
+            )
+
+        elif step.type == "wait":
+            await asyncio.sleep(step.timeout_ms / 1000)
+
+        elif step.type == "wait_for":
+            await page.wait_for_selector(
+                step.selector, timeout=step.timeout_ms,
+            )
+
+        elif step.type == "expect_url":
+            await page.wait_for_url(
+                f"**{step.url}**", timeout=step.timeout_ms,
+            )
+
+        else:
+            # parse_steps already validated type, so this is
+            # unreachable unless StepConfig is constructed
+            # programmatically.
+            raise ConfigError(f"Unknown step type: {step.type}")

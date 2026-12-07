@@ -1,0 +1,93 @@
+# DAST target blocklist.
+#
+# One entry per line. Lines starting with '#' are comments.
+# Entries can be exact hostnames or suffix matches (if they start
+# with a dot). All matching is case-insensitive.
+#
+# When a user submits a DAST scan against a blocked target, the
+# scan is rejected with HTTP 400 and an entry is written to the
+# abuse_log table.
+
+# --- Cloud metadata endpoints (always blocked) ---
+169.254.169.254
+metadata.google.internal
+metadata.azure.com
+100.100.100.200
+
+# --- Loopback and private ranges (block by default) ---
+127.0.0.1
+localhost
+0.0.0.0
+
+# --- US Government ---
+.gov
+.mil
+.whitehouse.gov
+.cia.gov
+.fbi.gov
+.nsa.gov
+.irs.gov
+
+# --- International government / defense ---
+.gov.uk
+.gov.au
+.gov.ca
+.govt.nz
+.gc.ca
+.admin.ch
+.gouv.fr
+.gov.de
+.gov.sg
+.gov.hk
+
+# --- Major banks (US) ---
+.chase.com
+.bankofamerica.com
+.wellsfargo.com
+.citi.com
+.citibank.com
+.usbank.com
+.pnc.com
+.capitalone.com
+
+# --- Major banks (international) ---
+.hsbc.com
+.barclays.co.uk
+.barclays.com
+.deutsche-bank.com
+.bnpparibas.com
+.ubs.com
+.credit-suisse.com
+
+# --- Payment processors ---
+.paypal.com
+.stripe.com
+.visa.com
+.mastercard.com
+.americanexpress.com
+
+# --- Critical infrastructure ---
+.cisa.gov
+.nist.gov
+.nasa.gov
+.energy.gov
+
+# --- Social media (avoid liability) ---
+.facebook.com
+.twitter.com
+.x.com
+.instagram.com
+.tiktok.com
+.linkedin.com
+
+# --- Cloud providers (customer-hosted only) ---
+.amazonaws.com
+.azure.com
+.googleusercontent.com
+.cloudfront.net
+.herokuapp.com
+.vercel.app
+.netlify.app
+
+# --- First-party domains (never scan ourselves) ---
+.fusen.dev

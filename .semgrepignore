@@ -1,0 +1,57 @@
+# ==============================================================================
+# 1. THIRD-PARTY DEPENDENCIES & PACKAGES
+# ==============================================================================
+# Stops Semgrep from scanning code you didn't write (reduces massive false alarms)
+node_modules/
+bower_components/
+vendor/
+.bundle/
+packs/
+Cargo.toml
+Cargo.lock
+
+# ==============================================================================
+# 2. JAVA / BUILD ARTIFACTS
+# ==============================================================================
+# Crucial for OWASP Benchmark/Java environments to ignore compiled binaries
+*.class
+*.jar
+*.war
+*.ear
+target/
+build/
+.gradle/
+.m2/
+
+# ==============================================================================
+# 3. TEST SUITES & MOCKS
+# ==============================================================================
+# Test code purposely uses weak crypto and hardcoded secrets. 
+# Ignoring them prevents fake security alerts.
+*test*/
+*spec*/
+*.test.*
+*.spec.*
+mock/
+mocks/
+tests/
+test/
+
+# ==============================================================================
+# 4. CONFIGURATIONS & INFRASTRUCTURE AS CODE
+# ==============================================================================
+# Keeps focus purely on application-level logic flaws
+.github/
+.gitlab-ci.yml
+docker-compose.yml
+Dockerfile
+.env*
+
+# ==============================================================================
+# 5. MINIFIED / GENERATED CODE
+# ==============================================================================
+# Giant single-line JS/CSS files will cause Semgrep timeout issues
+*.min.js
+*.min.css
+dist/
+out/

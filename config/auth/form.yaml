@@ -1,0 +1,32 @@
+# Generic form-login authentication config.
+# Usage: python main.py dast https://app.example.com --auth-config config/auth/form.yaml
+# Secrets MUST come from the environment (see README.md in this folder).
+auth:
+  type: form
+  login:
+    url: "https://app.example.com/login"
+    method: POST
+    # Keys are HTML form field names (or ids), values come from env.
+    fields:
+      username: "${env:APP_USERNAME}"
+      password: "${env:APP_PASSWORD}"
+    # Optional: selector for the CSRF token input inside the form.
+    # csrf_selector: "input[name='_csrf']"
+    # csrf_field: "_csrf"
+    # Optional: selector for the submit button.
+    # submit_selector: "button[type='submit']"
+    success:
+      url_contains: "/dashboard"
+      # selector: "[data-testid='user-menu']"
+    # Optional MFA / SSO / OAuth steps, replayed after the first submit.
+    # steps:
+    #   - type: wait_for
+    #     selector: "input[name='otp']"
+    #     timeout_ms: 15000
+    #   - type: fill
+    #     selector: "input[name='otp']"
+    #     value: "${env:APP_OTP}"
+    #   - type: click
+    #     selector: "button[type='submit']"
+    #   - type: expect_url
+    #     value: "/dashboard"

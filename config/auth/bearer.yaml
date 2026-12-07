@@ -1,0 +1,6 @@
+# Bearer token auth (REST APIs).
+#   export API_TOKEN='...'
+auth:
+  type: bearer
+  header_name: Authorization
+  bearer_token: "Bearer ${env:API_TOKEN}"

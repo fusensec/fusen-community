@@ -1,0 +1,4 @@
+include README.md LICENSE
+recursive-include config *.yaml *.yml *.md
+recursive-include dast *.yaml *.yml *.json
+recursive-include sast *.yaml *.yml

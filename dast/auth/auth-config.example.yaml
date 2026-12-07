@@ -1,0 +1,95 @@
+# Example auth config for authenticated DAST scanning.
+#
+# Usage:
+#   python main.py dast https://app.example.com --auth-config auth.yaml
+#
+# Secrets go in environment variables and are referenced with
+# ${env:NAME}. If a referenced variable is not set, the loader
+# raises a clear error before the scan starts.
+#
+# Only one of the following blocks is needed. Set `type:` to match
+# the block you use.
+
+# ====================================================================
+# Form login (covers MFA, SSO, OAuth consent via `steps`)
+# ====================================================================
+auth:
+  type: form
+
+  login:
+    url: "https://testfire.net/login.jsp"
+
+    # Fields to fill. Keys are the input's name or id attribute.
+    fields:
+      username: "${env:APP_USERNAME}"
+      password: "${env:APP_PASSWORD}"
+
+    # Optional. If present, the scanner reads the CSRF token from
+    # the login page and adds it to the submitted fields.
+    #csrf_selector: "input[name='csrf_token']"
+    #csrf_field: "csrf_token"
+
+    # Optional. If absent, the scanner presses Enter on the last
+    # field. Set this when the login form has a specific submit
+    # button and does not submit on Enter.
+    submit_selector: "button[type='submit']"
+
+    # Optional. Post-submit scripted steps. Order matters.
+    #
+    # This example handles a TOTP prompt after password login:
+    steps:
+      - type: wait_for
+        selector: "input[name='totp']"
+        timeout_ms: 10000
+      - type: fill
+        selector: "input[name='totp']"
+        value: "${env:APP_TOTP}"
+      - type: click
+        selector: "button[data-testid='verify']"
+
+    # At least one success indicator should be set. Without one,
+    # the scan proceeds but the config author is warned.
+    success:
+      url_contains: "/main.jsp"
+      # OR
+      # selector: ".user-menu"
+
+# ====================================================================
+# Pre-obtained session cookie
+# ====================================================================
+# auth:
+#   type: cookie
+#   cookies:
+#     - name: "SESSION"
+#       value: "${env:SESSION_COOKIE}"
+#       domain: "app.example.com"
+#       path: "/"
+#       secure: true
+#       http_only: true
+#       same_site: "Strict"
+
+# ====================================================================
+# Bearer token
+# ====================================================================
+# auth:
+#   type: bearer
+#   bearer_token: "${env:API_TOKEN}"
+#   header_name: "Authorization"
+
+# ====================================================================
+# HTTP Basic
+# ====================================================================
+# auth:
+#   type: basic
+#   basic_auth:
+#     username: "${env:APP_USERNAME}"
+#     password: "${env:APP_PASSWORD}"
+
+# ====================================================================
+# Custom header (e.g. API key)
+# ====================================================================
+# auth:
+#   type: header
+#   headers:
+#     X-API-Key: "${env:API_KEY}"
+#     X-Tenant: "acme"

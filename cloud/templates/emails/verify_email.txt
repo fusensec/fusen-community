@@ -1,0 +1,12 @@
+﻿Welcome to Fusen.
+
+Please verify your email address by visiting:
+
+$verify_url
+
+This link expires in $expires_hours hours.
+
+If you did not create an account, ignore this email.
+
+---
+Fusen

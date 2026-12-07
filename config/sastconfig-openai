@@ -1,0 +1,218 @@
+# ====================================================================
+# SAST Tool Configuration
+# ====================================================================
+# Config strategy
+# --------------
+# ``configs`` is the universal pack list — always loaded. These
+# carry cross-language patterns and are cheap in aggregate.
+#
+# ``language_packs`` maps a detected source language to its
+# Semgrep registry pack. The orchestrator loads only the packs
+# whose language appears in the target. A Python-only repo loads
+# ``p/python`` and nothing else, avoiding the multi-minute cost of
+# loading rules for languages the target does not contain.
+#
+# Detection uses ``shared.file_utils.detect_language`` against
+# every file in the target. See ``_detect_target_languages`` in
+# ``sast/orchestrator.py``.
+#
+# LLM provider
+# ------------
+# ``provider: openai`` selects the OpenAI-compatible client and
+# routes requests to ``base_url``. Set ``api_key`` from the
+# environment via ``${env:OPENROUTER_API_KEY}`` so the yaml stays
+# safe to commit.
+# ====================================================================
+
+semgrep:
+  # --- Universal packs (always loaded) ----------------------------
+  configs:
+    - "p/security-audit"  # Swaps out cwe-top-25 and default
+    - "p/secrets"         # Keeps your secret-detection coverage
+    - "p/owasp-top-ten"   # Specifically fills the XSS and crypto  Actions, etc.
+    # - "p/ci"
+    #- "p/owasp-top-ten"
+    
+
+  # --- Language packs (loaded only when the target contains that
+  #     language) ---------------------------------------------------
+  language_packs_enabled: true
+  language_packs:
+    python:     "p/python"
+    java:       "p/java"
+    csharp:     "p/csharp"
+    go:         "p/golang"
+    javascript: "p/javascript"
+    typescript: "p/typescript"
+    php:        "p/php"
+    ruby:       "p/ruby"
+    rust:       "p/rust"
+    kotlin:     "p/kotlin"
+    scala:      "p/scala"
+    swift:      "p/swift"
+    ObjectiveC: "p/objc"
+
+  # --- Runtime tuning ---------------------------------------------
+  use_pro: true
+  auto_login: true
+  install_pro: true
+  fallback_to_oss: true
+  timeout: 300
+  scan_timeout: 3600
+  max_target_bytes: 5000000
+  custom_rules_enabled: true
+  jobs: 0
+  max_memory_mb: 0
+
+sca:
+  enabled: true
+  scanners:
+    - vuln
+    - secret
+  severity:
+    - CRITICAL
+    - HIGH
+    - MEDIUM
+    - LOW
+  ignore_unfixed: false
+  scan_timeout: 1800
+  db_repository: "ghcr.io/aquasecurity/trivy-db:2"
+  java_db_repository: "ghcr.io/aquasecurity/trivy-java-db:1"
+  offline_scan: false
+  detection_priority: "precise"
+  extra_skip_dirs:
+    - node_modules
+    - .git
+    - bin
+    - obj
+    - packages
+    - .vs
+    - TestResults
+
+gitleaks:
+  enabled: true
+  scan_timeout: 900
+  config_path: ""
+  scan_git_history: false
+  max_history_depth: 100
+  baseline_path: ""
+  skip_dirs:
+    - node_modules
+    - .git
+    - bin
+    - obj
+    - packages
+    - .vs
+    - TestResults
+    - venv
+    - __pycache__
+    - dist
+    - build
+
+# ====================================================================
+# Reachability (multi-language, static call graph)
+# ====================================================================
+reachability:
+  enabled: true
+  languages:
+    - python
+    - java
+    - csharp
+    - php
+
+# ====================================================================
+# Baseline / diff mode
+# ====================================================================
+baseline:
+  enabled: true
+  path: ""
+
+# ====================================================================
+# Suppressions
+# ====================================================================
+suppression:
+  enabled: true
+  path: "sast-suppressions.yaml"
+
+# ====================================================================
+# LLM
+# ====================================================================
+# provider:
+#   "ollama"  local Ollama server (default)
+#   "openai"  any OpenAI-compatible API (OpenRouter, Groq,
+#             OpenAI, DeepSeek, Together, vLLM)
+#
+# api_key supports ${env:NAME} expansion. Set OPENROUTER_API_KEY
+# in the environment before running.
+# ====================================================================
+llm:
+  provider: "openai"
+  base_url: "https://openrouter.ai/api/v1"
+  api_key:  "${env:OPENROUTER_API_KEY}"
+
+  # --- Default model + per-purpose overrides --------------------
+  model:         "meta-llama/llama-3.3-70b-instruct"
+  model_triage:  "meta-llama/llama-3.3-70b-instruct"
+  model_patch:   "qwen/qwen-2.5-coder-32b-instruct"
+  model_summary: "meta-llama/llama-3.3-70b-instruct"
+  model_dast:    "meta-llama/llama-3.3-70b-instruct"
+
+  # --- Shared generation parameters -----------------------------
+  context_window: 16384
+  temperature: 0.0
+  timeout_ms: 600000
+  max_retries: 3
+
+  # CHANGED: was 1. Parallel triage via ThreadPoolExecutor.
+  # Both OllamaClient and OpenAICompatibleClient are thread-safe
+  # (guarded by RLock in the Ollama path, per-call httpx in the
+  # OpenAI path). 4 workers gives roughly a 4x speedup on OpenRouter
+  # because per-call latency is ~30s and the limiter is per-minute,
+  # not per-second. Raise to 8 only if the OpenRouter dashboard
+  # shows you are nowhere near the rate limit.
+  max_workers: 4
+
+  cache_dir: "./.sast_cache"
+  code_context_lines: 20
+
+  # Triage severity floor. Findings below this level skip the LLM
+  # entirely and retain their original severity + verdict=UNCERTAIN.
+  # For quicktests or pipeline-verification runs, raise to "HIGH"
+  # to cut runtime by 70-80% at the cost of leaving MEDIUM findings
+  # untriaged.
+  min_severity_for_triage: "MEDIUM"
+  # min_severity_for_triage: "HIGH"    # uncomment for quicktests
+
+  # CHANGED: was true. Evidence-first runs a two-turn prompt (one
+  # extra LLM call per finding) to extract concrete facts before
+  # triage. It improves verdict quality by 3-6 pp FP reduction on
+  # small models, but adds ~25% to runtime. Turn on for scans with
+  # fewer than ~200 findings; leave off for bulk runs.
+  evidence_first: false
+
+  # --- Ollama-only settings (ignored when provider=openai) ------
+  host: "http://localhost:11434"
+  fallback_hosts: []
+  max_fallback_attempts: -1
+
+report:
+  title: "Static Application Security Testing Report"
+  company: ""
+  author: "SAST Automation"
+  output_dir: "./reports"
+  include_false_positives: false
+
+scan:
+  exclude_paths:
+    - "node_modules"
+    - "vendor"
+    - ".git"
+    - "venv"
+    - "bin"
+    - "obj"
+    - "packages"
+    - "__pycache__"
+    - "dist"
+    - "build"
+    - ".vs"
+    - "TestResults"

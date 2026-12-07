@@ -1,0 +1,1212 @@
+# =====================================================================
+# COMPREHENSIVE DEFAULT PAGES DISCOVERY LIST (~200 Paths)
+# =====================================================================
+# quick: true  -> Checked in quick mode (recommended for 500+ bulk scans)
+# stack: php   -> Only checked if tech stack strongly matches (>= 80%)
+# markers      -> Required in body to confirm hit
+# not_markers  -> Disqualifies hit if present (prevents generic 200 OK errors)
+# =====================================================================
+
+# =====================================================================
+# 1. CRITICAL CONFIG & CREDENTIALS
+# =====================================================================
+- path: /.env
+  category: config_file
+  title: Exposed .env file
+  severity: CRITICAL
+  quick: true
+  markers: ["APP_KEY=", "DB_PASSWORD=", "DB_HOST=", "APP_ENV=", "SECRET_KEY="]
+  not_markers: ["<!DOCTYPE", "<html", "<head", "<Error>", "<Code>", "InvalidUri"]
+
+- path: /.env.local
+  category: config_file
+  title: Exposed .env.local
+  severity: CRITICAL
+  quick: true
+  markers: ["="]
+  not_markers: ["<!DOCTYPE", "<html", "<Error>", "<Code>"]
+
+- path: /.env.production
+  category: config_file
+  title: Exposed .env.production
+  severity: CRITICAL
+  quick: true
+  markers: ["="]
+  not_markers: ["<!DOCTYPE", "<html", "<Error>", "<Code>"]
+
+- path: /.env.backup
+  category: backup_file
+  title: Exposed .env backup
+  severity: CRITICAL
+  quick: true
+  markers: ["="]
+  not_markers: ["<!DOCTYPE", "<html", "<Error>", "<Code>"]
+
+- path: /.git/config
+  category: vcs_metadata
+  title: Exposed Git config
+  severity: CRITICAL
+  quick: true
+  markers: ["[core]", "repositoryformatversion"]
+  not_markers: ["<!DOCTYPE", "<html", "<Error>", "<Code>"]
+
+- path: /.git/HEAD
+  category: vcs_metadata
+  title: Exposed Git HEAD
+  severity: CRITICAL
+  quick: true
+  markers: ["ref:", "refs/heads/"]
+  not_markers: ["<!DOCTYPE", "<html", "<Error>", "<Code>"]
+
+- path: /.svn/entries
+  category: vcs_metadata
+  title: Exposed SVN metadata
+  severity: HIGH
+  quick: true
+  not_markers: ["<Error>", "<Code>"]
+
+- path: /.svn/wc.db
+  category: vcs_metadata
+  title: Exposed SVN working copy
+  severity: HIGH
+  not_markers: ["<Error>", "<Code>"]
+
+- path: /.hg/hgrc
+  category: vcs_metadata
+  title: Exposed Mercurial config
+  severity: MEDIUM
+  not_markers: ["<Error>", "<Code>"]
+
+- path: /.aws/credentials
+  category: config_file
+  title: Exposed AWS credentials
+  severity: CRITICAL
+  quick: true
+  markers: ["aws_access_key_id", "aws_secret_access_key"]
+  not_markers: ["<Error>", "<Code>"]
+
+- path: /.aws/config
+  category: config_file
+  title: Exposed AWS config
+  severity: HIGH
+  quick: true
+  markers: ["[default]", "region"]
+  not_markers: ["<Error>", "<Code>"]
+
+- path: /.ssh/id_rsa
+  category: config_file
+  title: Exposed SSH private key
+  severity: CRITICAL
+  quick: true
+  markers: ["BEGIN RSA PRIVATE KEY", "BEGIN OPENSSH PRIVATE KEY"]
+  not_markers: ["<Error>", "<Code>"]
+
+- path: /.ssh/authorized_keys
+  category: config_file
+  title: Exposed SSH authorized_keys
+  severity: HIGH
+  markers: ["ssh-rsa", "ssh-ed25519"]
+  not_markers: ["<Error>", "<Code>"]
+
+- path: /.docker/config.json
+  category: config_file
+  title: Exposed Docker registry credentials
+  severity: CRITICAL
+  quick: true
+  markers: ["auths", "auth"]
+  not_markers: ["<!DOCTYPE", "<html", "<Error>", "<Code>"]
+
+- path: /.npmrc
+  category: config_file
+  title: Exposed npm config
+  severity: HIGH
+  markers: ["_authToken", "registry="]
+  not_markers: ["<Error>", "<Code>"]
+
+- path: /.pypirc
+  category: config_file
+  title: Exposed PyPI credentials
+  severity: HIGH
+  not_markers: ["<Error>", "<Code>"]
+
+- path: /.gem/credentials
+  category: config_file
+  title: Exposed RubyGems credentials
+  severity: HIGH
+  not_markers: ["<Error>", "<Code>"]
+
+- path: /credentials.json
+  category: config_file
+  title: Exposed credentials.json
+  severity: CRITICAL
+  quick: true
+  markers: ["{", "["]
+  not_markers: ["<!DOCTYPE", "<html", "<Error>", "<Code>"]
+
+- path: /secrets.yml
+  category: config_file
+  title: Exposed secrets.yml
+  severity: CRITICAL
+  quick: true
+  not_markers: ["<!DOCTYPE", "<Error>", "<Code>"]
+
+- path: /secrets.json
+  category: config_file
+  title: Exposed secrets.json
+  severity: CRITICAL
+  quick: true
+  markers: ["{", "["]
+  not_markers: ["<!DOCTYPE", "<html", "<Error>", "<Code>"]
+
+- path: /config.json
+  category: config_file
+  title: Exposed config.json
+  severity: MEDIUM
+  markers: ["{", "["]
+  not_markers: ["<!DOCTYPE", "<html", "<Error>", "<Code>"]
+
+- path: /config.yml
+  category: config_file
+  title: Exposed config.yml
+  severity: MEDIUM
+  not_markers: ["<!DOCTYPE", "<Error>", "<Code>"]
+
+- path: /config.yaml
+  category: config_file
+  title: Exposed config.yaml
+  severity: MEDIUM
+  not_markers: ["<!DOCTYPE", "<Error>", "<Code>"]
+
+- path: /config.php
+  category: config_file
+  title: Exposed PHP config
+  severity: HIGH
+  quick: true
+  stack: php
+  markers: ["<?php"]
+  not_markers: ["<!DOCTYPE", "<html", "<Error>", "<Code>"]
+
+- path: /config.ini
+  category: config_file
+  title: Exposed config.ini
+  severity: MEDIUM
+  not_markers: ["<!DOCTYPE", "<Error>", "<Code>"]
+
+- path: /database.yml
+  category: config_file
+  title: Exposed Rails database config
+  severity: CRITICAL
+  quick: true
+  stack: ruby
+  markers: ["adapter:", "database:"]
+  not_markers: ["<!DOCTYPE", "<Error>", "<Code>"]
+
+- path: /config/database.yml
+  category: config_file
+  title: Exposed Rails database config
+  severity: CRITICAL
+  quick: true
+  stack: ruby
+  markers: ["adapter:", "database:"]
+  not_markers: ["<!DOCTYPE", "<Error>", "<Code>"]
+
+- path: /settings.py
+  category: config_file
+  title: Exposed Django settings
+  severity: HIGH
+  stack: python
+  markers: ["SECRET_KEY", "DATABASES", "INSTALLED_APPS"]
+  not_markers: ["<!DOCTYPE", "<Error>", "<Code>"]
+
+- path: /local_settings.py
+  category: config_file
+  title: Exposed Django local settings
+  severity: CRITICAL
+  stack: python
+  markers: ["SECRET_KEY", "DATABASES"]
+  not_markers: ["<!DOCTYPE", "<Error>", "<Code>"]
+
+- path: /appsettings.json
+  category: config_file
+  title: Exposed .NET appsettings
+  severity: HIGH
+  stack: csharp
+  markers: ["ConnectionStrings", "Logging", "{"]
+  not_markers: ["<!DOCTYPE", "<html", "<Error>", "<Code>"]
+
+- path: /appsettings.Development.json
+  category: config_file
+  title: Exposed .NET dev appsettings
+  severity: CRITICAL
+  quick: true
+  stack: csharp
+  markers: ["ConnectionStrings", "Logging", "{"]
+  not_markers: ["<!DOCTYPE", "<html", "<Error>", "<Code>"]
+
+- path: /web.config
+  category: config_file
+  title: Exposed .NET web.config
+  severity: HIGH
+  quick: true
+  stack: csharp
+  markers: ["<configuration>", "<connectionStrings>"]
+  not_markers: ["<!DOCTYPE html", "<Error>", "InvalidUri"]
+
+# =====================================================================
+# 2. ENTERPRISE ADMIN PANELS (Tomcat, WebLogic, JBoss, WebSphere)
+# =====================================================================
+- path: /manager/html
+  category: admin_panel
+  title: Apache Tomcat Manager
+  severity: CRITICAL
+  quick: true
+  stack: java
+  markers: ["tomcat", "manager", "deploy"]
+
+- path: /manager/status
+  category: admin_panel
+  title: Apache Tomcat Status
+  severity: HIGH
+  stack: java
+  markers: ["tomcat", "server status"]
+
+- path: /manager/text/list
+  category: admin_panel
+  title: Apache Tomcat Text Manager
+  severity: CRITICAL
+  stack: java
+  markers: ["OK - Listed applications"]
+
+- path: /host-manager/html
+  category: admin_panel
+  title: Apache Tomcat Host Manager
+  severity: HIGH
+  stack: java
+  markers: ["tomcat", "host manager"]
+
+- path: /examples/servlets/
+  category: admin_panel
+  title: Apache Tomcat Examples
+  severity: MEDIUM
+  stack: java
+  markers: ["servlets", "examples"]
+
+- path: /console/login/LoginForm.jsp
+  category: admin_panel
+  title: WebLogic Admin Console
+  severity: CRITICAL
+  stack: java
+  markers: ["weblogic", "loginform"]
+
+- path: /console/
+  category: admin_panel
+  title: WebLogic Admin Console
+  severity: CRITICAL
+  stack: java
+  markers: ["weblogic"]
+
+- path: /ibm/console/
+  category: admin_panel
+  title: IBM WebSphere Admin Console
+  severity: CRITICAL
+  stack: java
+  markers: ["websphere", "ibm"]
+
+- path: /admin-console/
+  category: admin_panel
+  title: JBoss/WildFly Admin Console
+  severity: CRITICAL
+  stack: java
+  markers: ["jboss", "wildfly"]
+
+- path: /jmx-console/
+  category: admin_panel
+  title: JBoss JMX Console
+  severity: CRITICAL
+  stack: java
+  markers: ["jboss", "jmx"]
+
+- path: /web-console/
+  category: admin_panel
+  title: JBoss Web Console
+  severity: CRITICAL
+  stack: java
+  markers: ["jboss"]
+
+- path: /CFIDE/administrator/
+  category: admin_panel
+  title: ColdFusion Administrator
+  severity: CRITICAL
+  stack: cfml
+  markers: ["coldfusion"]
+
+- path: /admin/
+  category: admin_panel
+  title: Generic Admin Panel
+  severity: HIGH
+  quick: true
+  not_markers:
+    - 'type="password"'
+    - "type='password'"
+    - "sign in to your account"
+    - "forgot your password"
+    - "forgot password"
+    - 'id="__next"'
+    - 'id="root"'
+
+- path: /administrator/
+  category: admin_panel
+  title: Generic Administrator Panel
+  severity: HIGH
+  quick: true
+  not_markers:
+    - 'type="password"'
+    - "type='password'"
+    - "sign in to your account"
+    - "forgot your password"
+    - 'id="__next"'
+    - 'id="root"'
+
+- path: /admin/login
+  category: admin_panel
+  title: Generic Admin Login
+  severity: HIGH
+  quick: true
+  not_markers:
+    - 'id="__next"'
+    - 'id="root"'
+    - "sign in to your account"
+    # Note: this path deliberately KEEPS a password field as a
+    # positive signal - it's a login path, so a login form is
+    # exactly what we expect. Do NOT add password-marker
+    # disqualifiers here.
+    # =====================================================================
+# 3. DATABASE ADMIN TOOLS
+# =====================================================================
+- path: /adminer.php
+  category: database_admin
+  title: Adminer database tool
+  severity: HIGH
+  quick: true
+  stack: php
+  markers: ["adminer", "loginform"]
+
+- path: /adminer/
+  category: database_admin
+  title: Adminer database tool
+  severity: HIGH
+  stack: php
+  markers: ["adminer"]
+
+- path: /phpmyadmin/
+  category: database_admin
+  title: phpMyAdmin login
+  severity: HIGH
+  quick: true
+  stack: php
+  markers: ["phpmyadmin", "pma_username"]
+
+- path: /phpMyAdmin/
+  category: database_admin
+  title: phpMyAdmin login
+  severity: HIGH
+  stack: php
+  markers: ["phpmyadmin", "pma_username"]
+
+- path: /pma/
+  category: database_admin
+  title: phpMyAdmin
+  severity: HIGH
+  stack: php
+  markers: ["phpmyadmin"]
+
+- path: /pgadmin/
+  category: database_admin
+  title: pgAdmin
+  severity: HIGH
+  markers: ["pgadmin"]
+
+- path: /phppgadmin/
+  category: database_admin
+  title: phpPgAdmin
+  severity: HIGH
+  stack: php
+  markers: ["phppgadmin"]
+
+- path: /mongo-express/
+  category: database_admin
+  title: Mongo Express
+  severity: HIGH
+  stack: node
+  markers: ["mongo-express", "mongo express"]
+
+- path: /h2-console
+  category: database_admin
+  title: H2 Database Console
+  severity: HIGH
+  quick: true
+  stack: java
+  markers: ["H2 Console", "loginForm"]
+
+# =====================================================================
+# 4. CMS & FRAMEWORK SPECIFIC
+# =====================================================================
+# --- WordPress ---
+- path: /wp-login.php
+  category: admin_panel
+  title: WordPress Login
+  severity: HIGH
+  quick: true
+  stack: php
+  markers: ["user_login", "wp-submit"]
+
+- path: /wp-admin/
+  category: admin_panel
+  title: WordPress Admin
+  severity: HIGH
+  quick: true
+  stack: php
+  markers: ["wp-admin", "wordpress"]
+
+- path: /wp-config.php
+  category: config_file
+  title: WordPress Config
+  severity: CRITICAL
+  quick: true
+  stack: php
+  markers: ["DB_NAME", "DB_PASSWORD", "<?php"]
+  not_markers: ["<!DOCTYPE", "<Error>", "<Code>"]
+
+- path: /wp-config.php.bak
+  category: backup_file
+  title: WordPress Config Backup
+  severity: CRITICAL
+  quick: true
+  stack: php
+  markers: ["DB_PASSWORD"]
+  not_markers: ["<!DOCTYPE", "<Error>", "<Code>"]
+
+- path: /xmlrpc.php
+  category: framework_default
+  title: WordPress XML-RPC
+  severity: MEDIUM
+  quick: true
+  stack: php
+  markers: ["XML-RPC server accepts POST requests only"]
+
+- path: /wp-json/wp/v2/users
+  category: framework_default
+  title: WordPress User Enumeration
+  severity: MEDIUM
+  stack: php
+  markers: ["\"id\"", "\"name\"", "\"slug\""]
+
+# --- Joomla ---
+- path: /administrator/
+  category: admin_panel
+  title: Joomla Administrator
+  severity: HIGH
+  quick: true
+  stack: php
+  markers: ["joomla", "adminForm"]
+
+- path: /configuration.php
+  category: config_file
+  title: Joomla Config
+  severity: CRITICAL
+  stack: php
+  markers: ["JConfig", "host =", "user ="]
+  not_markers: ["<!DOCTYPE", "<Error>", "<Code>"]
+
+# --- Drupal ---
+- path: /CHANGELOG.txt
+  category: framework_default
+  title: Drupal Changelog
+  severity: MEDIUM
+  quick: true
+  stack: php
+  markers: ["Drupal", "CHANGELOG"]
+
+- path: /core/CHANGELOG.txt
+  category: framework_default
+  title: Drupal Core Changelog
+  severity: MEDIUM
+  stack: php
+  markers: ["Drupal"]
+
+- path: /user/login
+  category: admin_panel
+  title: Drupal Login
+  severity: MEDIUM
+  stack: php
+  markers: ["drupal", "user-login-form"]
+
+- path: /update.php
+  category: framework_default
+  title: Drupal Update
+  severity: HIGH
+  stack: php
+  markers: ["drupal", "update", "database update"]
+
+# --- Magento ---
+- path: /downloader/
+  category: admin_panel
+  title: Magento Downloader
+  severity: CRITICAL
+  stack: php
+  markers: ["magento", "downloader"]
+
+- path: /index.php/admin
+  category: admin_panel
+  title: Magento Admin
+  severity: HIGH
+  stack: php
+  markers: ["magento"]
+
+# --- Laravel ---
+- path: /_debugbar/
+  category: debug_endpoint
+  title: Laravel Debugbar
+  severity: HIGH
+  stack: php
+  markers: ["debugbar", "phpdebugbar"]
+
+- path: /_ignition/execute-solution
+  category: debug_endpoint
+  title: Laravel Ignition RCE
+  severity: CRITICAL
+  quick: true
+  stack: php
+  markers: ["ignition"]
+
+- path: /_ignition/health-check
+  category: debug_endpoint
+  title: Laravel Ignition Health Check
+  severity: LOW
+  stack: php
+  markers: ["can_execute_commands"]
+
+# --- Django ---
+- path: /admin/
+  category: admin_panel
+  title: Django Admin
+  severity: MEDIUM
+  quick: true
+  stack: python
+  markers: ["django", "admin"]
+
+- path: /__debug__/
+  category: debug_endpoint
+  title: Django Debug Toolbar
+  severity: HIGH
+  stack: python
+  markers: ["djdt", "debug toolbar"]
+
+# --- Rails ---
+- path: /rails/info/properties
+  category: debug_endpoint
+  title: Rails Info Properties
+  severity: HIGH
+  stack: ruby
+  markers: ["Rails version", "Ruby version"]
+
+- path: /rails/info/routes
+  category: debug_endpoint
+  title: Rails Route Listing
+  severity: HIGH
+  stack: ruby
+  markers: ["Routes", "Prefix", "Verb"]
+
+- path: /rails/mailers
+  category: debug_endpoint
+  title: Rails Mailers
+  severity: MEDIUM
+  stack: ruby
+  markers: ["Mailer", "Preview"]
+
+# --- Spring Boot ---
+- path: /actuator
+  category: info_leak
+  title: Spring Boot Actuator
+  severity: HIGH
+  quick: true
+  stack: java
+  markers: ["_links", "actuator"]
+
+- path: /actuator/env
+  category: info_leak
+  title: Spring Actuator Env
+  severity: CRITICAL
+  quick: true
+  stack: java
+  markers: ["propertySources", "activeProfiles"]
+
+- path: /actuator/health
+  category: info_leak
+  title: Spring Actuator Health
+  severity: LOW
+  stack: java
+  markers: ["status", "UP", "DOWN"]
+  not_markers: ["<html"]
+
+- path: /actuator/heapdump
+  category: info_leak
+  title: Spring Actuator Heapdump
+  severity: CRITICAL
+  quick: true
+  stack: java
+  not_markers: ["<html", "<Error>"]
+
+- path: /actuator/mappings
+  category: info_leak
+  title: Spring Actuator Mappings
+  severity: HIGH
+  stack: java
+  markers: ["contexts", "mappings"]
+
+# --- Next.js / Node ---
+- path: /graphql
+  category: api_docs
+  title: GraphQL Endpoint
+  severity: MEDIUM
+  quick: true
+  stack: node
+  markers: ["graphql", "query"]
+
+- path: /playground
+  category: api_docs
+  title: GraphQL Playground
+  severity: MEDIUM
+  stack: node
+  markers: ["playground", "graphql"]
+
+- path: /graphiql
+  category: api_docs
+  title: GraphiQL Interface
+  severity: MEDIUM
+  stack: node
+  markers: ["graphiql", "graphql"]
+
+# =====================================================================
+# 5. BACKUP FILES & DUMPS
+# =====================================================================
+- path: /backup.sql
+  category: backup_file
+  title: Database Backup
+  severity: CRITICAL
+  quick: true
+  markers: ["CREATE TABLE", "INSERT INTO", "DROP TABLE"]
+  not_markers: ["<!DOCTYPE", "<html", "<Error>", "<Code>"]
+
+- path: /db.sql
+  category: backup_file
+  title: Database Dump
+  severity: CRITICAL
+  quick: true
+  markers: ["CREATE TABLE", "INSERT INTO"]
+  not_markers: ["<!DOCTYPE", "<html", "<Error>", "<Code>"]
+
+- path: /dump.sql
+  category: backup_file
+  title: Database Dump
+  severity: CRITICAL
+  quick: true
+  markers: ["CREATE TABLE", "INSERT INTO"]
+  not_markers: ["<!DOCTYPE", "<html", "<Error>", "<Code>"]
+
+- path: /database.sql
+  category: backup_file
+  title: Database Dump
+  severity: CRITICAL
+  quick: true
+  markers: ["CREATE TABLE", "INSERT INTO"]
+  not_markers: ["<!DOCTYPE", "<html", "<Error>", "<Code>"]
+
+- path: /backup.zip
+  category: backup_file
+  title: Site Backup (ZIP)
+  severity: CRITICAL
+  quick: true
+  not_markers: ["<!DOCTYPE", "<html", "<Error>", "<Code>"]
+
+- path: /www.zip
+  category: backup_file
+  title: Web Root Backup (ZIP)
+  severity: CRITICAL
+  quick: true
+  not_markers: ["<!DOCTYPE", "<html", "<Error>", "<Code>"]
+
+- path: /website.zip
+  category: backup_file
+  title: Website Backup (ZIP)
+  severity: CRITICAL
+  quick: true
+  not_markers: ["<!DOCTYPE", "<html", "<Error>", "<Code>"]
+
+- path: /backup.tar.gz
+  category: backup_file
+  title: Site Backup (TAR.GZ)
+  severity: CRITICAL
+  quick: true
+  not_markers: ["<!DOCTYPE", "<html", "<Error>", "<Code>"]
+
+- path: /index.php.bak
+  category: backup_file
+  title: PHP Backup File
+  severity: HIGH
+  stack: php
+  markers: ["<?php"]
+
+- path: /index.php~
+  category: backup_file
+  title: PHP Editor Backup
+  severity: HIGH
+  stack: php
+  markers: ["<?php"]
+
+- path: /index.php.swp
+  category: backup_file
+  title: Vim Swap File
+  severity: HIGH
+  stack: php
+  markers: ["b0vim"]
+
+# =====================================================================
+# 6. CI/CD & DEVOPS
+# =====================================================================
+- path: /.gitlab-ci.yml
+  category: ci_cd
+  title: GitLab CI Config
+  severity: MEDIUM
+  markers: ["stages:", "script:"]
+  not_markers: ["<!DOCTYPE", "<Error>", "<Code>"]
+
+- path: /.circleci/config.yml
+  category: ci_cd
+  title: CircleCI Config
+  severity: MEDIUM
+  markers: ["version:", "jobs:"]
+  not_markers: ["<!DOCTYPE", "<Error>", "<Code>"]
+
+- path: /bitbucket-pipelines.yml
+  category: ci_cd
+  title: Bitbucket Pipelines Config
+  severity: MEDIUM
+  markers: ["pipelines:", "step:"]
+  not_markers: ["<!DOCTYPE", "<Error>", "<Code>"]
+
+- path: /azure-pipelines.yml
+  category: ci_cd
+  title: Azure Pipelines Config
+  severity: MEDIUM
+  markers: ["trigger:", "pool:"]
+  not_markers: ["<!DOCTYPE", "<Error>", "<Code>"]
+
+- path: /Jenkinsfile
+  category: ci_cd
+  title: Jenkinsfile
+  severity: MEDIUM
+  markers: ["pipeline {", "node {"]
+  not_markers: ["<!DOCTYPE", "<Error>", "<Code>"]
+
+- path: /Dockerfile
+  category: ci_cd
+  title: Exposed Dockerfile
+  severity: LOW
+  markers: ["FROM ", "RUN "]
+  not_markers: ["<!DOCTYPE", "<Error>", "<Code>"]
+
+- path: /docker-compose.yml
+  category: ci_cd
+  title: Docker Compose
+  severity: MEDIUM
+  markers: ["services:", "image:"]
+  not_markers: ["<!DOCTYPE", "<Error>", "<Code>"]
+
+- path: /jenkins/
+  category: ci_cd
+  title: Jenkins CI
+  severity: HIGH
+  quick: true
+  markers: ["jenkins"]
+
+- path: /jenkins/script
+  category: ci_cd
+  title: Jenkins Groovy Script Console
+  severity: CRITICAL
+  quick: true
+  markers: ["groovy", "script"]
+
+# =====================================================================
+# 7. CLOUD & INFRASTRUCTURE SERVICES
+# =====================================================================
+- path: /v1.24/containers/json
+  category: cloud_service
+  title: Docker Daemon (Unprotected)
+  severity: CRITICAL
+  quick: true
+  markers: ["\"Id\":", "\"Image\":"]
+  not_markers: ["<Error>", "<Code>"]
+
+- path: /v1.24/info
+  category: cloud_service
+  title: Docker Daemon Info
+  severity: CRITICAL
+  quick: true
+  markers: ["\"Containers\":"]
+  not_markers: ["<Error>", "<Code>"]
+
+- path: /v1.24/version
+  category: cloud_service
+  title: Docker Daemon Version
+  severity: HIGH
+  markers: ["\"Version\":", "\"ApiVersion\":"]
+  not_markers: ["<Error>", "<Code>"]
+
+- path: /api/v1/namespaces
+  category: cloud_service
+  title: Kubernetes API (Unprotected)
+  severity: CRITICAL
+  markers: ["\"kind\":", "\"items\":"]
+  not_markers: ["<Error>", "<Code>"]
+
+- path: /api/v1/pods
+  category: cloud_service
+  title: Kubernetes Pods List
+  severity: CRITICAL
+  markers: ["\"kind\":", "\"items\":"]
+  not_markers: ["<Error>", "<Code>"]
+
+- path: /ui/
+  category: cloud_service
+  title: Consul UI
+  severity: HIGH
+  markers: ["consul"]
+
+- path: /v1/status/leader
+  category: cloud_service
+  title: Consul Leader
+  severity: MEDIUM
+  not_markers: ["<Error>", "<Code>"]
+
+- path: /_cat/indices
+  category: cloud_service
+  title: Elasticsearch Indices
+  severity: CRITICAL
+  quick: true
+  not_markers: ["<Error>", "<Code>"]
+
+- path: /_cluster/health
+  category: cloud_service
+  title: Elasticsearch Cluster Health
+  severity: HIGH
+  markers: ["cluster_name", "status"]
+  not_markers: ["<Error>", "<Code>"]
+
+- path: /api/overview
+  category: cloud_service
+  title: RabbitMQ Management API
+  severity: HIGH
+  markers: ["rabbitmq_version", "queue_totals"]
+  not_markers: ["<Error>", "<Code>"]
+
+- path: /api/queues
+  category: cloud_service
+  title: RabbitMQ Queues
+  severity: HIGH
+  markers: ["name", "vhost"]
+  not_markers: ["<Error>", "<Code>"]
+
+- path: /grafana/
+  category: cloud_service
+  title: Grafana Dashboard
+  severity: MEDIUM
+  markers: ["grafana"]
+
+- path: /kibana/
+  category: cloud_service
+  title: Kibana
+  severity: MEDIUM
+  markers: ["kibana"]
+
+- path: /portainer/
+  category: cloud_service
+  title: Portainer Container Management
+  severity: HIGH
+  markers: ["portainer"]
+
+- path: /nifi/
+  category: cloud_service
+  title: Apache NiFi
+  severity: HIGH
+  markers: ["nifi"]
+
+- path: /airflow/
+  category: cloud_service
+  title: Apache Airflow
+  severity: HIGH
+  markers: ["airflow"]
+
+- path: /flower/
+  category: cloud_service
+  title: Celery Flower
+  severity: MEDIUM
+  markers: ["flower"]
+
+# =====================================================================
+# 8. DEBUG & INFO LEAKS
+# =====================================================================
+- path: /phpinfo.php
+  category: info_leak
+  title: PHP Info
+  severity: MEDIUM
+  quick: true
+  stack: php
+  markers: ["phpinfo", "PHP Version"]
+
+- path: /info.php
+  category: info_leak
+  title: PHP Info
+  severity: MEDIUM
+  stack: php
+  markers: ["phpinfo"]
+
+- path: /test.php
+  category: info_leak
+  title: PHP Test Page
+  severity: LOW
+  stack: php
+  markers: ["<?php"]
+
+- path: /server-status
+  category: info_leak
+  title: Apache Server Status
+  severity: MEDIUM
+  quick: true
+  markers: ["Apache Server Status", "Server Version"]
+
+- path: /server-info
+  category: info_leak
+  title: Apache Server Info
+  severity: MEDIUM
+  markers: ["Apache Server Information"]
+
+- path: /nginx_status
+  category: info_leak
+  title: Nginx Status
+  severity: MEDIUM
+  markers: ["Active connections", "server accepts handled requests"]
+
+- path: /metrics
+  category: info_leak
+  title: Prometheus Metrics
+  severity: LOW
+  markers: ["# HELP", "# TYPE"]
+
+- path: /trace.axd
+  category: debug_endpoint
+  title: ASP.NET Trace
+  severity: HIGH
+  quick: true
+  stack: csharp
+  markers: ["Application Trace", "Request Details"]
+
+- path: /elmah.axd
+  category: debug_endpoint
+  title: ELMAH Error Log
+  severity: HIGH
+  quick: true
+  stack: csharp
+  markers: ["Error Log", "ELMAH"]
+
+- path: /debug/pprof/
+  category: debug_endpoint
+  title: Go pprof Index
+  severity: MEDIUM
+  quick: true
+  stack: go
+  markers: ["/debug/pprof/"]
+
+- path: /telescope/
+  category: debug_endpoint
+  title: Laravel Telescope
+  severity: HIGH
+  stack: php
+  markers: ["telescope", "Laravel"]
+
+# =====================================================================
+# 9. API DOCS
+# =====================================================================
+- path: /swagger-ui.html
+  category: api_docs
+  title: Swagger UI
+  severity: MEDIUM
+  quick: true
+  markers: ["swagger-ui"]
+
+- path: /swagger-ui/
+  category: api_docs
+  title: Swagger UI
+  severity: MEDIUM
+  markers: ["swagger-ui"]
+
+- path: /swagger.json
+  category: api_docs
+  title: Swagger Spec
+  severity: MEDIUM
+  quick: true
+  markers: ["\"swagger\":", "\"paths\":"]
+  not_markers: ["<Error>", "<Code>"]
+
+- path: /swagger.yaml
+  category: api_docs
+  title: Swagger Spec
+  severity: MEDIUM
+  not_markers: ["<!DOCTYPE", "<Error>", "<Code>"]
+
+- path: /openapi.json
+  category: api_docs
+  title: OpenAPI Spec
+  severity: MEDIUM
+  quick: true
+  markers: ["\"openapi\":", "\"info\":"]
+  not_markers: ["<Error>", "<Code>"]
+
+- path: /openapi.yaml
+  category: api_docs
+  title: OpenAPI Spec
+  severity: MEDIUM
+  not_markers: ["<!DOCTYPE", "<Error>", "<Code>"]
+
+- path: /api-docs
+  category: api_docs
+  title: API Docs
+  severity: MEDIUM
+  markers: ["swagger"]
+
+- path: /v2/api-docs
+  category: api_docs
+  title: Swagger 2.0 API Docs
+  severity: MEDIUM
+  markers: ["swagger", "paths"]
+  not_markers: ["<Error>", "<Code>"]
+
+- path: /v3/api-docs
+  category: api_docs
+  title: OpenAPI 3 API Docs
+  severity: MEDIUM
+  markers: ["openapi", "paths"]
+  not_markers: ["<Error>", "<Code>"]
+
+# =====================================================================
+# 10. SETUP & INSTALL PAGES
+# =====================================================================
+- path: /install/
+  category: setup_page
+  title: Installation Wizard
+  severity: HIGH
+  markers: ["install", "setup", "next step"]
+
+- path: /install.php
+  category: setup_page
+  title: PHP Install Wizard
+  severity: HIGH
+  stack: php
+  markers: ["install", "setup"]
+
+- path: /setup/
+  category: setup_page
+  title: Setup Wizard
+  severity: HIGH
+  not_markers:
+    - 'type="password"'
+    - "type='password'"
+    - "sign in to your account"
+    - 'id="__next"'
+    - 'id="root"'
+
+- path: /install/
+  category: setup_page
+  title: Installation Wizard
+  severity: HIGH
+  not_markers:
+    - 'type="password"'
+    - "type='password'"
+    - "sign in to your account"
+    - 'id="__next"'
+    - 'id="root"'
+
+- path: /installer/
+  category: setup_page
+  title: Installer
+  severity: HIGH
+  not_markers:
+    - 'type="password"'
+    - "type='password'"
+    - "sign in to your account"
+    - 'id="__next"'
+    - 'id="root"'
+
+- path: /install.php
+  category: setup_page
+  title: PHP Install Wizard
+  severity: HIGH
+  stack: php
+  not_markers:
+    - 'type="password"'
+    - "type='password'"
+    - "sign in to your account"
+    - 'id="__next"'
+    - 'id="root"'
+
+- path: /setup.php
+  category: setup_page
+  title: Setup Wizard
+  severity: HIGH
+  stack: php
+  not_markers:
+    - 'type="password"'
+    - "type='password'"
+    - "sign in to your account"
+    - 'id="__next"'
+    - 'id="root"'
+
+- path: /wp-admin/install.php
+  category: setup_page
+  title: WordPress Install
+  severity: HIGH
+  stack: php
+  markers: ["wordpress"]
+
+# =====================================================================
+# 11. STANDARD METADATA
+# =====================================================================
+- path: /robots.txt
+  category: info_leak
+  title: robots.txt
+  severity: INFO
+  markers: ["User-agent:", "Disallow:"]
+
+- path: /sitemap.xml
+  category: info_leak
+  title: sitemap.xml
+  severity: INFO
+  markers: ["<urlset", "<sitemapindex"]
+
+- path: /crossdomain.xml
+  category: info_leak
+  title: Adobe crossdomain policy
+  severity: MEDIUM
+  markers: ["cross-domain-policy"]
+
+- path: /clientaccesspolicy.xml
+  category: info_leak
+  title: Silverlight client access policy
+  severity: LOW
+  markers: ["cross-domain-access"]
+
+- path: /.well-known/security.txt
+  category: info_leak
+  title: security.txt
+  severity: INFO
+  markers: ["Contact:", "Expires:"]

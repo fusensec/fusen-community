@@ -1,0 +1,637 @@
+"""Scan executor with path cleanup, finding_id back-write, and correlation.
+
+One behavioral change in this revision: ``_build_summary_dict`` now
+persists the detected tech stack and WAF state into the scan's
+``summary`` JSONB column. In prior versions the stack was detected,
+rendered into the PDF, and then discarded — so the admin UI,
+analytics, and any future stack-aware triage could not see what
+the scanner had found.
+
+Everything else — quota restore on failure, finding persistence,
+report upload, correlation, and cleanup — is unchanged.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import shutil
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+from uuid import UUID
+
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from cloud.db.enums import ScanStatus, ScanType, SourceType
+from cloud.db.models.finding import Finding as FindingModel
+from cloud.db.models.scan import Scan
+from cloud.db.models.trial import Trial
+from cloud.db.session import get_session_factory, init_engine
+from cloud.services.queue_service import record_duration
+from cloud.services import report_service, storage_service
+from cloud.worker import scanner_runner
+from cloud.worker.extract import ExtractError, extract_archive
+from cloud.worker.progress import DbProgressReporter, set_progress
+from core.exceptions import TargetUnreachable
+from shared.cwe_references import references_for_cwes
+from shared.severity import reconcile_severity
+
+logger = logging.getLogger(__name__)
+
+
+async def _progress(factory, scan_id, stage, current, total=100, msg=""):
+    async with factory() as db:
+        await set_progress(db, scan_id, stage, current, total, msg)
+        await db.commit()
+
+
+async def execute_scan(scan_id: str) -> None:
+    init_engine()
+    factory = get_session_factory()
+    loop = asyncio.get_running_loop()
+
+    async with factory() as db:
+        scan = await _get_scan(db, scan_id)
+        if scan is None:
+            logger.error("Scan %s not found", scan_id)
+            return
+        result = await db.execute(
+            update(Scan)
+            .where(Scan.id == scan.id, Scan.status == ScanStatus.QUEUED)
+            .values(
+                status=ScanStatus.RUNNING,
+                started_at=datetime.now(timezone.utc),
+                worker_id="worker-1",
+            )
+        )
+        if result.rowcount == 0:
+            logger.info("Scan %s not QUEUED; aborting.", scan_id)
+            await db.commit()
+            return
+        await set_progress(db, scan.id, "Starting", 0, 100, "")
+        await db.commit()
+        scan = await _get_scan(db, scan_id)
+
+    work = Path(tempfile.mkdtemp(prefix=f"scan-{scan_id}-"))
+    summary = None
+    error_msg = ""
+
+    progress_reporter = DbProgressReporter(loop, factory, scan.id)
+    try:
+        summary = await _run(scan, work, progress_reporter)
+        if summary is not None:
+            for f in (summary.findings or []):
+                f.file_path = _strip_worker_prefix(f.file_path, work)
+    except TargetUnreachable as e:
+        error_msg = str(e)
+        logger.warning(
+            "Target unreachable for scan %s: %s", scan_id, error_msg,
+        )
+    except ExtractError as e:
+        error_msg = f"Archive extraction failed: {e}"
+        logger.exception(error_msg)
+    except Exception as e:
+        error_msg = f"Scan failed: {e}"
+        logger.exception(error_msg)
+
+    async with factory() as db:
+        scan = await _get_scan(db, scan_id)
+        if scan is None:
+            _cleanup(work)
+            return
+        finished = datetime.now(timezone.utc)
+
+        if error_msg:
+            result = await db.execute(
+                update(Scan)
+                .where(Scan.id == scan.id, Scan.status == ScanStatus.RUNNING)
+                .values(
+                    status=ScanStatus.FAILED,
+                    finished_at=finished,
+                    error_message=error_msg[:2000],
+                )
+            )
+
+            if result.rowcount > 0:
+                try:
+                    trial = (
+                        await db.execute(
+                            select(Trial).where(
+                                Trial.id == scan.trial_id
+                            )
+                        )
+                    ).scalar_one_or_none()
+                    if trial is not None:
+                        field = _COUNTER_FIELD.get(scan.type.value)
+                        if field:
+                            current = getattr(trial, field, 0) or 0
+                            if current > 0:
+                                setattr(trial, field, current - 1)
+                                logger.info(
+                                    "Quota restored for failed scan %s "
+                                    "(%s: %d -> %d) — reason: %s",
+                                    scan.id, field,
+                                    current, current - 1,
+                                    error_msg[:80],
+                                )
+                except Exception as e:
+                    logger.warning(
+                        "Quota restore failed for scan %s: %s",
+                        scan.id, e,
+                    )
+
+            await set_progress(db, scan.id, "Failed", 0, 100, error_msg)
+            await db.commit()
+
+            try:
+                from cloud.services.notification_service import (
+                    notify_scan_failed,
+                )
+                from cloud.db.models.user import User as UserModel
+                owner = (
+                    await db.execute(
+                        select(UserModel).where(
+                            UserModel.id == scan.user_id
+                        )
+                    )
+                ).scalar_one_or_none()
+                await notify_scan_failed(
+                    scan_id=str(scan.id),
+                    scan_type=scan.type.value,
+                    user_email=owner.email if owner else "",
+                    error_message=error_msg,
+                )
+            except Exception as e:
+                logger.warning(
+                    "Failure notification dispatch failed: %s", e,
+                )
+
+            _cleanup(work)
+            return
+
+        await _persist_findings(db, scan, summary, work)
+        await db.commit()
+
+    if summary is not None:
+        await _progress(factory, scan.id, "Correlating", 92, 100, "")
+        try:
+            from cloud.services.correlation_service import CorrelationService
+            async with factory() as db:
+                svc = CorrelationService(llm_client=_get_llm())
+                cr = await svc.correlate_scan(db, scan.id)
+                logger.info("Correlation result: %s", cr.summary())
+        except Exception as e:
+            logger.exception("Correlation failed: %s", e)
+
+        # The worker used to look for correlations_<id>.pdf on disk even
+        # though nothing ever wrote it, so report_correlated_pdf_key was
+        # always NULL. Generate it here from the persisted correlation rows.
+        if summary is not None:
+            try:
+                from cloud.db.models.correlation import Correlation
+                from cloud.services.correlation_report import (
+                    generate_correlated_pdf,
+                )
+
+                async with factory() as db:
+                    corr_rows = (
+                        await db.execute(
+                            select(Correlation).where(
+                                Correlation.scan_id == scan.id,
+                            )
+                        )
+                    ).scalars().all()
+                    if corr_rows:
+                        finding_rows = (
+                            await db.execute(
+                                select(FindingModel).where(
+                                    FindingModel.scan_id == scan.id,
+                                )
+                            )
+                        ).scalars().all()
+                        findings_by_id = {
+                            str(f.id): {
+                                "rule_id": f.rule_id or "",
+                                "severity": f.severity or "UNKNOWN",
+                                "category": f.category or "",
+                                "description": f.description or "",
+                                "evidence": f.evidence or "",
+                                "mitigation": f.mitigation or "",
+                                "url": f.url or "",
+                                "file_path": f.file_path or "",
+                                "cwe": list(f.cwe or []),
+                            }
+                            for f in finding_rows
+                        }
+                        payload = [
+                            {
+                                "primary_finding_id": str(
+                                    c.primary_finding_id
+                                ),
+                                "secondary_finding_id": str(
+                                    c.secondary_finding_id
+                                ),
+                                "combined_title": c.combined_title or "",
+                                "combined_severity": (
+                                    c.combined_severity or "UNKNOWN"
+                                ),
+                                "combined_description": (
+                                    c.combined_description or ""
+                                ),
+                                "combined_mitigation": (
+                                    c.combined_mitigation or ""
+                                ),
+                                "confidence_score": c.confidence_score,
+                                "match_signals": list(
+                                    c.match_signals or []
+                                ),
+                            }
+                            for c in corr_rows
+                        ]
+                        out_pdf = (
+                            work
+                            / f"correlations_{str(scan.id)[:8]}.pdf"
+                        )
+                        generate_correlated_pdf(
+                            str(scan.id), payload, findings_by_id,
+                            str(out_pdf),
+                            target=getattr(summary, "target", "") or "",
+                        )
+            except Exception as e:
+                logger.exception(
+                    "Correlated PDF generation failed: %s", e,
+                )
+
+    async with factory() as db:
+        scan = await _get_scan(db, scan_id)
+        if scan is None:
+            _cleanup(work)
+            return
+        await _progress(factory, scan.id, "Uploading reports", 95, 100, "")
+        await db.commit()
+
+        pdf_key = json_key = corr_key = sarif_key = None
+        sast_pdf_key = dast_pdf_key = None
+        sast_json_key = dast_json_key = None
+
+        if summary is not None:
+            reports_dir = work / "reports"
+            all_pdfs = (
+                sorted(reports_dir.rglob("*.pdf"))
+                if reports_dir.exists() else []
+            )
+            all_jsons = (
+                sorted(reports_dir.rglob("*.json"))
+                if reports_dir.exists() else []
+            )
+            # Both engines write a .sarif next to their PDF/JSON when
+            # report.write_sarif is enabled (the cloud default).
+            all_sarifs = (
+                sorted(reports_dir.rglob("*.sarif"))
+                if reports_dir.exists() else []
+            )
+
+            sast_pdf = next(
+                (p for p in all_pdfs
+                 if p.name.startswith("sast_report_")),
+                None,
+            )
+            dast_pdf = next(
+                (p for p in all_pdfs
+                 if p.name.startswith("dast_report_")),
+                None,
+            )
+            sast_json = next(
+                (p for p in all_jsons
+                 if p.name.startswith("sast_report_")),
+                None,
+            )
+            dast_json = next(
+                (p for p in all_jsons
+                 if p.name.startswith("dast_report_")),
+                None,
+            )
+
+            corr_pdf = work / f"correlations_{str(scan.id)[:8]}.pdf"
+
+            if sast_pdf is not None:
+                sast_pdf_key = report_service.upload_report(
+                    sast_pdf,
+                    f"reports/{scan.id}/report-sast.pdf",
+                )
+            if dast_pdf is not None:
+                dast_pdf_key = report_service.upload_report(
+                    dast_pdf,
+                    f"reports/{scan.id}/report-dast.pdf",
+                )
+            if sast_json is not None:
+                sast_json_key = report_service.upload_report(
+                    sast_json,
+                    f"reports/{scan.id}/report-sast.json",
+                )
+            if dast_json is not None:
+                dast_json_key = report_service.upload_report(
+                    dast_json,
+                    f"reports/{scan.id}/report-dast.json",
+                )
+            if all_sarifs:
+                sarif_key = report_service.upload_report(
+                    all_sarifs[0],
+                    f"reports/{scan.id}/report.sarif",
+                )
+
+            pdf_key = dast_pdf_key or sast_pdf_key
+            json_key = dast_json_key or sast_json_key
+
+            if corr_pdf.exists():
+                corr_key = report_service.upload_report(
+                    corr_pdf, f"reports/{scan.id}/correlations.pdf",
+                )
+
+        finished = datetime.now(timezone.utc)
+        duration = (
+            (finished - scan.started_at).total_seconds()
+            if scan.started_at else 0.0
+        )
+        result = await db.execute(
+            update(Scan)
+            .where(Scan.id == scan.id, Scan.status == ScanStatus.RUNNING)
+            .values(
+                status=ScanStatus.COMPLETED,
+                finished_at=finished,
+                duration_seconds=duration,
+                summary=_build_summary_dict(summary),
+                warnings=(summary.warnings if summary else [])[:50],
+                threshold_hit=bool(getattr(summary, "threshold_hit", False)),
+                report_pdf_key=pdf_key,
+                report_json_key=json_key,
+                report_sarif_key=sarif_key,
+                report_correlated_pdf_key=corr_key,
+                report_sast_pdf_key=sast_pdf_key,
+                report_dast_pdf_key=dast_pdf_key,
+                report_sast_json_key=sast_json_key,
+                report_dast_json_key=dast_json_key,
+            )
+        )
+        if result.rowcount == 0:
+            logger.info("Scan %s cancelled during execution.", scan_id)
+            await db.rollback()
+        else:
+            await set_progress(db, scan.id, "Completed", 100, 100, "")
+            await db.commit()
+            record_duration(scan.type.value, duration)
+            logger.info(
+                "Scan %s completed in %.1fs with %d findings",
+                scan_id, duration,
+                len(summary.findings) if summary else 0,
+            )
+
+    _cleanup(work)
+
+
+async def _run(scan: Scan, work: Path, progress_cb=None):
+    if scan.source_type == SourceType.UPLOAD:
+        return await _run_upload(scan, work, progress_cb)
+    elif scan.source_type == SourceType.URL:
+        return await _run_url(scan, work, progress_cb)
+    raise RuntimeError(f"Unknown source_type: {scan.source_type}")
+
+
+async def _run_upload(scan: Scan, work: Path, progress_cb=None):
+    original_name = "source.zip"
+    meta = scan.source_meta or {}
+    if isinstance(meta, dict) and meta.get("filename"):
+        original_name = str(meta["filename"])
+    original_name = original_name.replace("\\", "/").split("/")[-1] or "source.zip"
+
+    archive_path = work / original_name
+    data = storage_service.download_bytes(scan.source_ref)
+    archive_path.write_bytes(data)
+
+    extracted = work / "src"
+    extract_archive(archive_path, extracted)
+
+    reports = work / "reports"
+    reports.mkdir(exist_ok=True)
+
+    url = (meta or {}).get("url") if isinstance(meta, dict) else None
+    scan_id_str = str(scan.id)
+
+    if scan.type == ScanType.COMBINED and url:
+        return await scanner_runner.run_combined(
+            extracted, url, reports,
+            progress_cb=progress_cb,
+            display_name=original_name,
+            scan_id=scan_id_str,
+            scan_config=scan.scan_config,
+        )
+    if scan.type in (
+        ScanType.SAST, ScanType.SCA, ScanType.SECRETS, ScanType.COMBINED,
+    ):
+        return await scanner_runner.run_sast(
+            extracted, reports,
+            progress_cb=progress_cb,
+            display_name=original_name,
+        )
+    raise RuntimeError(f"Unsupported scan type: {scan.type}")
+
+
+async def _run_url(scan: Scan, work: Path, progress_cb=None):
+    url = scan.source_ref
+    if not url:
+        urls = (scan.source_meta or {}).get("urls") or []
+        if urls:
+            url = urls[0]
+    if not url:
+        raise RuntimeError("No URL provided for DAST scan.")
+    reports = work / "reports"
+    reports.mkdir(exist_ok=True)
+
+    scan_id_str = str(scan.id)
+
+    if scan.type == ScanType.DAST:
+        return await scanner_runner.run_dast(
+            url, reports,
+            progress_cb=progress_cb,
+            scan_id=scan_id_str,
+            scan_config=scan.scan_config,
+        )
+    if scan.type == ScanType.COMBINED:
+        return await scanner_runner.run_dast(
+            url, reports,
+            progress_cb=progress_cb,
+            scan_id=scan_id_str,
+            scan_config=scan.scan_config,
+        )
+    raise RuntimeError(f"Unsupported scan type for URL: {scan.type}")
+
+
+async def _get_scan(db: AsyncSession, scan_id: str) -> Scan | None:
+    try:
+        uid = UUID(scan_id)
+    except Exception:
+        return None
+    return (await db.execute(select(Scan).where(Scan.id == uid))).scalar_one_or_none()
+
+
+def _build_summary_dict(summary) -> dict:
+    """Serialize a ScanSummary into the JSONB ``summary`` column.
+
+    Persists the detected tech stack and WAF state so the admin UI,
+    analytics, and any downstream consumer can see what the scanner
+    found. Prior versions dropped this information after the PDF
+    was rendered.
+    """
+    if summary is None:
+        return {}
+    try:
+        counts = dict(summary.severity_counts or {})
+        vc = dict(summary.verdict_counts or {})
+        sc = dict(summary.source_counts or {})
+    except Exception:
+        counts, vc, sc = {}, {}, {}
+    return {
+        "total_findings": getattr(summary, "total_findings", 0),
+        "severity_counts": counts,
+        "verdict_counts": vc,
+        "source_counts": sc,
+        "pages_scanned": getattr(summary, "pages_scanned", 0),
+        "files_scanned": getattr(summary, "files_scanned", 0),
+        "threshold_hit": bool(getattr(summary, "threshold_hit", False)),
+        # NEW — persist detected stack and WAF state
+        "tech_stack_summary": getattr(summary, "tech_stack_summary", ""),
+        "tech_stack_languages": list(getattr(summary, "tech_stack_languages", []) or []),
+        "tech_stack_frameworks": list(getattr(summary, "tech_stack_frameworks", []) or []),
+        "tech_stack_cms": getattr(summary, "tech_stack_cms", ""),
+        "waf_probed": bool(getattr(summary, "waf_probed", False)),
+        "waf_detected": bool(getattr(summary, "waf_detected", False)),
+        "waf_name": getattr(summary, "waf_name", ""),
+    }
+
+
+async def _persist_findings(db, scan, summary, work):
+    if summary is None:
+        return
+    findings = getattr(summary, "findings", []) or []
+    for f in findings:
+        clean_path = _strip_worker_prefix(f.file_path, work)
+        reconciled = reconcile_severity(f)
+
+        refs = list(f.references or [])
+        for url in references_for_cwes(f.cwe):
+            if url not in refs:
+                refs.append(url)
+
+        row = FindingModel(
+            scan_id=scan.id,
+            source=f.source or "",
+            rule_id=f.rule_id or "",
+            category=f.category or "",
+            file_path=clean_path,
+            start_line=f.start_line,
+            end_line=f.end_line,
+            url=f.url,
+            field_name=f.field_name,
+            severity=reconciled,
+            confidence=f.confidence or "UNKNOWN",
+            confidence_score=f.confidence_score,
+            cvss_score=getattr(f, "cvss_score", None),
+            cwe=list(f.cwe or []),
+            owasp=list(f.owasp or []),
+            description=f.description or "",
+            evidence=f.evidence or "",
+            evidence_type=f.evidence_type or "static",
+            payload=f.payload,
+            code_snippet=f.code_snippet,
+            impact=f.impact or "",
+            mitigation=f.mitigation or "",
+            code_patch=f.code_patch or "",
+            references=refs,
+            verdict=f.verdict or "UNCERTAIN",
+            reasoning=f.reasoning or "",
+            affected_urls=list(f.affected_urls or []),
+            occurrences=int(f.occurrences or 1),
+            exploitation_steps=list(f.exploitation_steps or []),
+            timing_baseline_ms=f.timing_baseline_ms,
+            timing_payload_ms=f.timing_payload_ms,
+            related_rule_ids=list(f.related_rule_ids or []),
+            correlated=False,
+        )
+        db.add(row)
+        await db.flush()
+
+        if getattr(f, "poc_screenshot", None):
+            key = _upload_poc_screenshot(
+                scan_id=str(scan.id),
+                finding_id=str(row.id),
+                b64_data=f.poc_screenshot,
+            )
+            if key:
+                row.poc_screenshot_key = key
+
+        try:
+            f.finding_id = str(row.id)
+            f.severity = reconciled
+        except Exception:
+            pass
+    await db.flush()
+
+
+def _find_report(root: Path, suffix: str) -> Path | None:
+    if not root.exists():
+        logger.warning("_find_report: root %s does not exist", root)
+        return None
+    try:
+        all_files = sorted(root.rglob("*"))
+        rel = [str(p.relative_to(root)) for p in all_files]
+        logger.info(
+            "_find_report(%s, %r): %d entries: %s",
+            root, suffix, len(rel), rel,
+        )
+    except Exception as e:
+        logger.warning("_find_report: tree walk failed: %s", e)
+
+    for p in sorted(root.rglob(f"*{suffix}")):
+        if p.is_file():
+            logger.info("_find_report: matched %s", p)
+            return p
+    logger.warning("_find_report: no *%s found in %s", suffix, root)
+    return None
+
+
+def _cleanup(work: Path) -> None:
+    try:
+        shutil.rmtree(work, ignore_errors=True)
+    except Exception:
+        pass
+
+
+def _get_llm():
+    try:
+        from shared.llm_factory import build_llm_client
+        from cloud.settings import get_settings
+        s = get_settings()
+        if not s.llm_enabled:
+            return None
+        client = build_llm_client(
+            provider=s.llm_provider,
+            ollama_host=s.ollama_host,
+            ollama_model=s.llm_model,
+            openai_base_url=s.llm_base_url,
+            openai_api_key=s.llm_api_key,
+            openai_model=s.llm_model,
+            model_triage=s.llm_model_triage,
+            model_patch=s.llm_model_patch,
+            model_summary=s.llm_model_summary,
+            model_dast=s.llm_model_dast,
+            context_window=s.llm_context_window,
+            temperature=s.llm_temperature,
+            timeout=60,
+            max_retries=1,
+        )
+        ok, _ = client.health_check()
+        return client if ok else None
+    except Exception as e:
+        logger.debug("LLM unavailable: %s", e)
+        return None

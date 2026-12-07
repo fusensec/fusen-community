@@ -1,0 +1,8 @@
+# HTTP Basic authentication.
+#   export BASIC_USER='...'
+#   export BASIC_PASSWORD='...'
+auth:
+  type: basic
+  basic_auth:
+    username: "${env:BASIC_USER}"
+    password: "${env:BASIC_PASSWORD}"

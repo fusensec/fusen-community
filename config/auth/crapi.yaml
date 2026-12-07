@@ -1,0 +1,18 @@
+# OWASP crAPI — authenticated DAST example.
+#   export CRAPI_EMAIL='user@example.com'
+#   export CRAPI_PASSWORD='...'
+#   python main.py dast http://localhost:8888 \
+#       --profile custom --auth-config config/auth/crapi.yaml
+# Update the selectors and success signal if your crAPI build differs.
+auth:
+  type: form
+  login:
+    url: "http://localhost:8888/login"
+    method: POST
+    fields:
+      email: "${env:CRAPI_EMAIL}"
+      password: "${env:CRAPI_PASSWORD}"
+    success:
+      url_contains: "/dashboard"
+      # Some builds keep the SPA on /login and show a profile element:
+      # selector: "[data-testid='profile']"

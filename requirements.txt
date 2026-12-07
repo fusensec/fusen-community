@@ -1,0 +1,26 @@
+playwright>=1.40
+ollama>=0.3
+reportlab>=4.0
+pillow>=10.0
+pyyaml>=6.0
+rich>=13.0
+httpx>=0.27
+# Encrypted Interactsh OOB client (registration + interaction decryption)
+cryptography>=41.0
+tree-sitter>=0.22
+tree-sitter-python>=0.21
+tree-sitter-java>=0.21
+tree-sitter-c-sharp>=0.21
+tree-sitter-php>=0.22
+sqlalchemy>=2.1.4
+pydantic-settings>=2.0.0
+
+# Optional — scanner works without it, but loses ~1200 fingerprints.
+# Try "python-wappalyzer" if this package name is unavailable on your mirror.
+wappalyzer-python3>=0.0.11
+# Optional — context-aware SQL tamper framework with per-WAF scripts
+# https://pypi.org/project/sqlmap-tamper-framework/
+sqlmap-tamper-framework>=2.1.0
+# Extra SAST tools (installed via the worker image; declared here
+# for pip-installable ones)
+bandit>=1.7

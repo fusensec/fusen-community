@@ -1,0 +1,28 @@
+rules:
+  - id: js-eval-user-input
+    languages: [javascript, typescript]
+    severity: CRITICAL
+    message: >-
+      eval() called on a non-literal value. This is code injection.
+    metadata:
+      cwe: ["CWE-95"]
+      owasp: ["A03:2021"]
+      category: security
+    patterns:
+      - pattern: "eval($X)"
+      - pattern-not: "eval(\"...\")"
+
+  - id: js-jwt-no-verify
+    languages: [javascript, typescript]
+    severity: HIGH
+    message: >-
+      JWT verification disabled (verify: false). Tokens will be
+      accepted without signature validation.
+    metadata:
+      cwe: ["CWE-347"]
+      owasp: ["A02:2021"]
+      category: security
+    patterns:
+      - pattern-either:
+          - pattern: "jwt.verify($T, $S, { ..., verify: false, ... })"
+          - pattern: "jwt.decode($T, { ..., complete: true, ... })"

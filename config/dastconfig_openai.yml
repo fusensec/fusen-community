@@ -1,0 +1,276 @@
+# ====================================================================
+# This is an OpenAI-provider variant of the matching base profile.
+# Only the `llm:` block differs; all scan settings mirror the base.
+# Select it explicitly: python main.py dast <url> --dast-config <this file>
+# ====================================================================
+# ====================================================================
+# DAST Tool Configuration
+# ====================================================================
+# LLM provider
+# ------------
+# ``provider: openai`` selects the OpenAI-compatible client and
+# routes requests to ``base_url``. Set ``api_key`` from the
+# environment via ``${env:OPENROUTER_API_KEY}`` so the yaml stays
+# safe to commit. When ``provider: ollama``, ``host`` and any
+# ``fallback_hosts`` are used instead.
+# ====================================================================
+
+# Default scan profile. Select a different one with --profile.
+profile: normal
+
+# Set true for air-gapped deployments: no runtime data downloads.
+airgap: false
+
+crawl:
+  target_max_pages: 100
+  target_max_depth: 10
+  max_per_template: 10
+  # Visit the most important pages first (admin/auth/API/query_params).
+  prioritize_pages: true
+  navigation_timeout_ms: 60000
+  form_submit_timeout_ms: 15000
+  baseline_timeout_ms: 12000
+  spa_render_wait_ms: 800
+  scan_max_duration_ms: 240000000
+
+  # --- Request rate ------------------------------------------------
+  # Shared token-bucket limiter throttles every outbound request
+  # from the crawler, injectors, checks, and API walkers.
+  requests_per_second: 5.0
+  request_burst: 10
+  # ====================================================================
+  # Tech stack detection
+  # ====================================================================
+  # Runs once per target, after browser launch and before the crawl.
+  # Feeds default-page path filtering and classifier boosts.
+  #
+  # Cost: ~3 seconds and 2 requests per target.
+  # Benefit: skips 30-40 irrelevant paths per target, weights
+  # vuln types toward the detected stack.
+  #
+  # Set enabled: false for maximum bulk-scan throughput. All checks
+  # still run, they just don't get the classifier boosts or path
+  # filtering.
+  # ====================================================================
+  tech_detection:
+    enabled: true
+    timeout_ms: 10000
+
+client_libraries:
+  enabled: true
+  scope: "all"
+  cache_dir: "./.dast_sca_cache"
+  cache_ttl_hours: 6.0
+  timeout_seconds: 30
+  max_response_bytes: 5000000
+
+  # --- Per-source toggles -------------------------------------------
+  # Cascade order is fixed in code: Trivy → Retire → OSV → NVD.
+  # Each tier is consulted only if the one before it returns empty.
+  #
+  # Trivy and Retire use DBs baked into the worker image, so they
+  # work identically online and air-gapped. OSV and NVD need
+  # internet access — leave them off unless you have a specific
+  # reason to enable them.
+  #
+  # To update Trivy and Retire data, rebuild the worker image. See
+  # the deployment README.
+  trivy_enabled: true
+  retire_enabled: true
+  osv_enabled: false
+  nvd_enabled: false
+
+  # --- Retire.js ----------------------------------------------------
+  # leave empty to use the baked-in path (/app/data/retire_db.json)
+  retire_db_path: ""
+  # On TTL expiry the client tries to re-download. If that fails
+  # (air-gap), it keeps the current DB and resets the TTL — scans
+  # keep working until the image is rebuilt.
+  retire_ttl_hours: 168.0
+
+  # --- NVD (only used if nvd_enabled: true) -------------------------
+  nvd_api_key: ""
+  nvd_cache_ttl_hours: 168.0
+
+payloads:
+  max_payloads_per_input: 30
+  inter_request_delay_ms: 500
+  field_budget_ms: 60000
+
+  # Vendored payload layer (Phase 6). The YAML parser reads a single
+  # ``payloads:`` block, so these keys must stay here rather than in a
+  # second block later in the file.
+  enable_vendored: true
+  vendored_max_per_attack: 200
+
+timing:
+  timing_min_absolute_ms: 4000
+  timing_min_delta_ms: 4000
+  timing_min_ratio: 2.0
+  slow_baseline_threshold_ms: 5000
+
+# ====================================================================
+# LLM
+# ====================================================================
+# provider:
+#   "ollama"  local Ollama server (default)
+#   "openai"  any OpenAI-compatible API
+#
+# DAST uses:
+#   dast    - structured JSON enrichment
+#   summary - prose executive summary
+# ====================================================================
+llm:
+  enable: true
+
+  # OpenAI-compatible provider (OpenRouter / OpenAI / Groq / etc.).
+  # The API key comes from the environment — never commit a secret.
+  provider: "openai"
+  base_url: "https://openrouter.ai/api/v1"
+  api_key:  "${env:OPENROUTER_API_KEY}"
+
+  # --- Default model + per-purpose overrides --------------------
+  model: "meta-llama/llama-3.3-70b-instruct"
+  min_severity_for_enrichment: "MEDIUM"
+  model_triage:  ""
+  model_patch:   ""
+  model_summary: "meta-llama/llama-3.3-70b-instruct"
+  model_dast:    "meta-llama/llama-3.3-70b-instruct"
+
+  # --- Shared generation parameters -----------------------------
+  context_window: 16384
+  temperature: 0.1
+  timeout_ms: 120000
+  max_retries: 3
+  max_workers: 4
+
+  # --- Ollama-only settings (ignored when provider=openai) ------
+  host: "http://localhost:11434"
+  fallback_hosts: []
+  max_fallback_attempts: -1
+
+browser:
+  headless: true
+  slow_mo: 50
+  user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+  accept_language: "en-US,en;q=0.9"
+  ignore_https_errors: true
+
+report:
+  output_dir: "./reports"
+  capture_poc_screenshots: true
+  write_sarif: true
+
+checks:
+  enable_csrf_check: true
+  enable_cookie_check: true
+  enable_cleartext_check: true
+  enable_open_redirect: true
+  enable_dir_listing: true
+  enable_backup_files: true
+  enable_info_disclosure: true
+  enable_method_override: true
+  enable_boolean_sqli: true
+  enable_union_sqli: true
+  enable_login_sqli: true
+  # Opt-in — may lock accounts. Keep false unless you own the target.
+  enable_default_credentials: true
+    # --- Second-pass fingerprinting ---
+  # When true and wappalyzer-python3 is installed, a Wappalyzer
+  # pass runs after the built-in fingerprints. Adds ~1200
+  # detections and version numbers. Costs ~200 ms of CPU, no
+  # extra HTTP requests. Safe to leave on.
+  enable_wappalyzer: true
+
+  # --- Brute-force parameter loop ---
+  # 40-param GET/POST/JSON loop. Produces 40+ false positives on
+  # modern apps that have proper routing. Leave false unless
+  # pentesting a legacy target where hidden endpoints are
+  # plausible. See scanner.py `_run_bruteforce_params`.
+  enable_bruteforce_params: false
+
+waf_evasion:
+  enabled: true
+  level: "aggressive"
+  max_evasion_payloads_per_input: 6
+  skip_destructive: true
+  # Force evasion even when the WAF probe at scan start finds no
+  # known signature. Default false — evasion runs only when a WAF
+  # is actually detected, which saves ~25% of the field request
+  # budget on non-WAF targets. Set to true if the target is known
+  # to be behind a WAF the detector does not recognise (missing
+  # from the Server header and sets no branded cookie).
+  force: false
+  # SQLi tamper (Phase 2). When a WAF is detected, SQLi payloads
+  # are transformed per the WAF's documented quirks (version
+  # comments for Cloudflare, hex encoding for AWS, homoglyphs for
+  # Imperva, ...). Deterministic. Air-gap-safe.
+  enable_sqli_tamper: true
+
+  # XSS WAF payloads (Phase 2). When a WAF is detected, XSS
+  # payloads get extra encoded variants (Unicode braces, overlong
+  # UTF-8, double URL encoding, mXSS, modern event handlers).
+  enable_xss_waf_payloads: true
+
+# ====================================================================
+# OOB collaborator (out-of-band testing)
+# ====================================================================
+# Disabled by default. When enabled, the scanner can confirm blind
+# vulnerabilities (blind XXE, blind SSRF, blind RCE, blind SQLi,
+# Log4Shell) by observing an out-of-band callback from the target
+# to a collaborator server.
+#
+# Prerequisites:
+#   1. A running collaborator server (interactsh-server, Burp
+#      Collaborator, or a compatible server).
+#   2. A domain or subdomain delegated to the collaborator's NS
+#      records. E.g. oob.example.com -> the collaborator's public
+#      IP on UDP/TCP 53.
+#   3. The collaborator's interaction ports (53/tcp, 53/udp, 80,
+#      443, optionally 25/587/389) reachable from the target.
+#
+# When enabled: false, the scanner never imports dast.oob and
+# never makes outbound calls to a collaborator. In-band testing is
+# unchanged.
+# ====================================================================
+oob:
+  # OOB/blind checks are comprehensive-only. Quick and normal profiles
+  # stay fast and in-band only.
+  enabled: false
+  server_url: "https://oob.example.com"
+  auth_token: "${env:OOB_AUTH_TOKEN}"
+  oob_domain: "oob.example.com"
+  poll_interval_seconds: 10
+  poll_timeout_seconds: 400
+  store_path: "./.dast_oob_cache"
+  classes:
+    - log4shell
+    - blind_xxe
+    - blind_ssrf
+    - blind_rce
+    - blind_sqli
+
+# ====================================================================
+# Exploit confirmation (Nuclei)
+# ====================================================================
+# Uses Nuclei templates to confirm known CVEs against the detected
+# tech stack. Air-gap-safe: templates are baked into the worker
+# image at build time. Disable this block entirely if you do not
+# want the scanner to run exploit templates against targets.
+exploit_db:
+  # Community ships no Nuclei stage; Enterprise only.
+  enabled: false
+  rate_limit: 50
+  timeout_seconds: 300
+  severities: "critical,high,medium"
+  waf_rate_cap: 50
+  dast_fallback: true
+  include_headless: false
+  include_info_for_cloud: true
+  # Self-hosted Interactsh-compatible server for Nuclei OAST.
+  # Leave empty to use Nuclei public oast.* servers. To inject via
+  # env, set: interactsh_server: "${env:NUCLEI_INTERACTSH_SERVER}"
+  # (only when that variable is guaranteed to be set).
+  interactsh_server: ""
+  interactsh_token: "${env:NUCLEI_INTERACTSH_TOKEN}"
+

@@ -1,0 +1,29 @@
+rules:
+  - id: go-sql-string-concat
+    languages: [go]
+    severity: HIGH
+    message: >-
+      SQL query built with fmt.Sprintf or string concatenation.
+      Use parameterized queries ($1, $2 placeholders).
+    metadata:
+      cwe: ["CWE-89"]
+      owasp: ["A03:2021"]
+      category: security
+    patterns:
+      - pattern-either:
+          - pattern: "$DB.Query(fmt.Sprintf(\"...\", ...))"
+          - pattern: "$DB.Query(\"...\" + $VAR + ...)"
+          - pattern: "$DB.Exec(fmt.Sprintf(\"...\", ...))"
+
+  - id: go-tls-insecure-skip-verify
+    languages: [go]
+    severity: MEDIUM
+    message: >-
+      TLS config with InsecureSkipVerify: true. Certificates are
+      not validated.
+    metadata:
+      cwe: ["CWE-295"]
+      owasp: ["A02:2021"]
+      category: security
+    patterns:
+      - pattern: "tls.Config{ ..., InsecureSkipVerify: true, ... }"

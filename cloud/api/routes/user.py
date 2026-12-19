@@ -19,7 +19,6 @@ from cloud.db.models.finding import Finding as FindingModel
 from cloud.db.models.scan import Scan
 from cloud.db.models.scan_feedback import ScanFeedback
 from cloud.db.models.scan_progress import ScanProgress
-from cloud.db.models.trial import Trial
 from cloud.db.models.user import User
 from cloud.services import storage_service
 from cloud.services.audit_service import log_action
@@ -37,12 +36,11 @@ async def export_user_data(
     """Export everything the user owns as a JSON archive.
 
     GDPR Article 20 (right to data portability). Includes the user
-    record, trial, scans, findings, and feedback. S3-stored reports
+    record, scans, findings, and feedback. S3-stored reports
     and uploads are referenced by key but not inlined.
     """
     import json
 
-    trial = user.trial
     scans = list(
         (await db.execute(
             select(Scan).where(Scan.user_id == user.id)
@@ -79,15 +77,6 @@ async def export_user_data(
             "terms_version": user.terms_version,
             "privacy_version": user.privacy_version,
         },
-        "trial": {
-            "id": str(trial.id),
-            "status": trial.status.value,
-            "started_at": iso(trial.started_at),
-            "expires_at": iso(trial.expires_at),
-            "sast_scans_used": trial.sast_scans_used,
-            "dast_scans_used": trial.dast_scans_used,
-            "combined_scans_used": trial.combined_scans_used,
-        } if trial else None,
         "scans": [
             {
                 "id": str(s.id),
@@ -199,11 +188,6 @@ async def delete_account(
             )
             await db.execute(
                 delete(Scan).where(Scan.id.in_(scan_ids))
-            )
-
-        if user.trial:
-            await db.execute(
-                delete(Trial).where(Trial.user_id == user.id)
             )
 
         await log_action(

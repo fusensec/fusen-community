@@ -1,10 +1,12 @@
 """Finding record."""
 from __future__ import annotations
 
+from datetime import datetime
+
 from typing import Optional
 from uuid import UUID
 
-from sqlalchemy import Float, ForeignKey, Integer, String, Text
+from sqlalchemy import DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -61,6 +63,29 @@ class Finding(Base, UUIDPrimaryKeyMixin, TimestampMixin):
 
     related_rule_ids: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
     correlated: Mapped[bool] = mapped_column(default=False, nullable=False)
+
+    # Resolution workflow (dashboard)
+    status: Mapped[str] = mapped_column(
+        String(20), default="OPEN", nullable=False, index=True,
+    )
+    resolved_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True,
+    )
+    resolved_by: Mapped[Optional[UUID]] = mapped_column(
+        PG_UUID(as_uuid=True), nullable=True,
+    )
+    resolution_note: Mapped[str] = mapped_column(
+        Text, default="", nullable=False,
+    )
+    accepted_until: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True,
+    )
+    accepted_by: Mapped[Optional[UUID]] = mapped_column(
+        PG_UUID(as_uuid=True), nullable=True,
+    )
+    accept_reason: Mapped[str] = mapped_column(
+        Text, default="", nullable=False,
+    )
 
     # Plain UUID — no FK to avoid a cycle (correlations references findings).
     correlation_id: Mapped[Optional[UUID]] = mapped_column(

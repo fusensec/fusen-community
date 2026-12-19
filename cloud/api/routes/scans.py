@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+from urllib.parse import urlparse
 from typing import Optional
 from uuid import UUID
 
@@ -12,6 +13,7 @@ from fastapi import (
 from fastapi.responses import StreamingResponse
 from sqlalchemy import case, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from pydantic import BaseModel, Field
 
 from cloud.api.deps import current_user, db_session, require_verified
 from cloud.db.enums import ScanStatus
@@ -20,6 +22,7 @@ from cloud.db.models.finding import Finding as FindingModel
 from cloud.db.models.scan import Scan
 from cloud.db.models.scan_progress import ScanProgress
 from cloud.db.models.user import User
+from cloud.db.models.org import Membership
 from cloud.schemas.scan import (
     ScanDetailOut, ScanListOut, ScanListItem, ScanOut, ScanUrlIn,
 )
@@ -28,6 +31,7 @@ from cloud.services.audit_service import log_action
 from cloud.services.scan_service import ScanError
 from cloud.services.target_validator import TargetRejected, validate_target
 from cloud.services.scan_config import seal_scan_config
+from cloud.settings import get_settings
 
 from cloud.api.deps import (
     db_session,
@@ -38,13 +42,14 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/scans", tags=["scans"])
 
 # SCA and secrets are source-archive scans; DAST/combined need a URL.
-_ALLOWED_SCAN_TYPES = {"sast", "dast", "sca", "secrets", "combined"}
+_ALLOWED_SCAN_TYPES = {"sast", "dast", "sca", "secrets", "combined", "image", "iac"}
 _UPLOAD_EXTENSIONS = (".zip", ".tar", ".tar.gz", ".tgz", ".tar.bz2")
 
 _VALID_REPORT_FORMATS = (
     "pdf",
     "json",
     "sarif",
+    "sbom",
     "correlated-pdf",
     "sast-pdf",
     "dast-pdf",
@@ -82,7 +87,6 @@ def _scan_to_out(scan: Scan) -> dict:
 async def _enqueue_after_upload(
     db: AsyncSession,
     scan: Scan,
-    trial,
 ) -> None:
     """Enqueue the scan and record its initial queue position.
 
@@ -90,7 +94,10 @@ async def _enqueue_after_upload(
     the position update fails, the exception propagates so the
     caller can rollback the whole scan.
     """
-    queue_service.enqueue_scan(str(scan.id))
+    queue_service.enqueue_scan(
+        str(scan.id),
+        scan.type.value if hasattr(scan.type, "value") else str(scan.type),
+    )
     scan.queue_position_at_submit = queue_service.queue_position(
         str(scan.id),
     )
@@ -105,6 +112,8 @@ async def _enqueue_after_upload(
 async def create_upload_scan(
     file: UploadFile = File(...),
     scan_type: str = Form("sast"),
+    repo_name: str = Form(""),
+    org_id: Optional[UUID] = Form(None),
     scan_config: str = Form(""),
     user: User = Depends(require_verified),
     db: AsyncSession = Depends(db_session),
@@ -124,23 +133,22 @@ async def create_upload_scan(
     if not any(lower.endswith(ext) for ext in _UPLOAD_EXTENSIONS):
         raise HTTPException(400, "Only archive uploads accepted.")
 
-    trial = user.trial
-    if trial is None:
-        raise HTTPException(500, "No trial.")
-    max_bytes = trial.effective_limit("max_source_upload_mb") * 1024 * 1024
+    max_mb = get_settings().max_source_upload_mb
+    max_bytes = max_mb * 1024 * 1024 if max_mb > 0 else 0
 
     fileobj = file.file
     fileobj.seek(0, 2)
     size = fileobj.tell()
     fileobj.seek(0)
-    if size > max_bytes:
+    if max_bytes > 0 and size > max_bytes:
         raise HTTPException(413, "File exceeds upload size limit.")
 
     try:
         scan = await scan_service.create_scan(
-            db, user=user, trial=trial, scan_type=scan_type,
+            db, user=user, scan_type=scan_type,
             source_type="upload", source_ref="",
-            source_meta={"filename": filename, "size_bytes": size},
+            source_meta={"filename": filename, "size_bytes": size,
+                         "repo_name": repo_name or filename},
             scan_config=_parse_scan_config(scan_config),
         )
     except ScanError as e:
@@ -154,7 +162,7 @@ async def create_upload_scan(
         )
     except Exception as e:
         logger.exception("Upload to S3 failed: %s", e)
-        await scan_service.rollback_scan(db, scan, trial, scan_type)
+        await scan_service.rollback_scan(db, scan)
         raise HTTPException(500, "Failed to store the uploaded file.")
 
     scan.source_ref = key
@@ -162,14 +170,14 @@ async def create_upload_scan(
     await db.refresh(scan)
 
     try:
-        await _enqueue_after_upload(db, scan, trial)
+        await _enqueue_after_upload(db, scan)
     except Exception as e:
         logger.exception("Enqueue failed: %s", e)
         try:
             storage_service.delete_object(key)
         except Exception:
             pass
-        await scan_service.rollback_scan(db, scan, trial, scan_type)
+        await scan_service.rollback_scan(db, scan)
         raise HTTPException(500, "Failed to queue the scan.")
 
     await log_action(
@@ -177,6 +185,53 @@ async def create_upload_scan(
         target_type="scan", target_id=str(scan.id),
         details={"scan_type": scan_type, "source_type": "upload",
                  "filename": filename},
+    )
+    await db.commit()
+    return ScanOut.model_validate(scan)
+
+
+class ImageScanIn(BaseModel):
+    image_ref: str = Field(min_length=1, max_length=2048)
+    scan_config: dict = Field(default_factory=dict)
+    repo_name: str = Field(default="", max_length=512)
+    org_id: Optional[UUID] = None
+
+
+@router.post(
+    "/image",
+    response_model=ScanOut,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_image_scan(
+    payload: ImageScanIn,
+    user: User = Depends(require_verified),
+    db: AsyncSession = Depends(db_session),
+) -> ScanOut:
+    """Scan a container image reference or a saved image tar path."""
+    from shared.image_ref import normalize_image_ref
+    try:
+        ref = normalize_image_ref(payload.image_ref)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    try:
+        scan = await scan_service.create_scan(
+            db, user=user, scan_type="image",
+            source_type="url", source_ref=ref,
+            source_meta={"image_ref": ref, "repo_name": payload.repo_name or ref},
+            scan_config=seal_scan_config(payload.scan_config),
+            org_id=await _resolve_org_id(db, user, payload.org_id),
+        )
+        await _enqueue_after_upload(db, scan)
+    except ScanError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:
+        logger.exception("Image scan enqueue failed: %s", e)
+        raise HTTPException(500, "Failed to queue image scan.")
+    await db.refresh(scan)
+    await log_action(
+        db, actor_user_id=user.id, action="scan.created",
+        target_type="image", target_id=ref,
+        details={"scan_type": "image"},
     )
     await db.commit()
     return ScanOut.model_validate(scan)
@@ -211,25 +266,26 @@ async def create_url_scan(
         await db.commit()
         raise HTTPException(400, e.reason)
 
-    trial = user.trial
-    if trial is None:
-        raise HTTPException(500, "No trial.")
 
     try:
         scan = await scan_service.create_scan(
-            db, user=user, trial=trial, scan_type=scan_type,
+            db, user=user, scan_type=scan_type,
             source_type="url", source_ref=payload.url,
-            source_meta={"urls": [payload.url]},
+            source_meta={"urls": [payload.url],
+                         "repo_name": payload.repo_name or (
+                             urlparse(payload.url).netloc or payload.url
+                         )},
             scan_config=seal_scan_config(payload.scan_config),
+            org_id=await _resolve_org_id(db, user, payload.org_id),
         )
     except ScanError as e:
         raise HTTPException(400, str(e))
 
     try:
-        await _enqueue_after_upload(db, scan, trial)
+        await _enqueue_after_upload(db, scan)
     except Exception as e:
         logger.exception("Enqueue failed: %s", e)
-        await scan_service.rollback_scan(db, scan, trial, scan_type)
+        await scan_service.rollback_scan(db, scan)
         raise HTTPException(500, "Failed to queue the scan.")
 
     await db.refresh(scan)
@@ -252,6 +308,8 @@ async def create_url_scan(
 async def create_combined_scan(
     file: UploadFile = File(...),
     url: str = Form(...),
+    repo_name: str = Form(""),
+    org_id: Optional[UUID] = Form(None),
     scan_config: str = Form(""),
     user: User = Depends(require_verified),
     db: AsyncSession = Depends(db_session),
@@ -272,25 +330,24 @@ async def create_combined_scan(
         await db.commit()
         raise HTTPException(400, e.reason)
 
-    trial = user.trial
-    if trial is None:
-        raise HTTPException(500, "No trial.")
-    max_bytes = trial.effective_limit("max_source_upload_mb") * 1024 * 1024
+    max_mb = get_settings().max_source_upload_mb
+    max_bytes = max_mb * 1024 * 1024 if max_mb > 0 else 0
 
     fileobj = file.file
     fileobj.seek(0, 2)
     size = fileobj.tell()
     fileobj.seek(0)
-    if size > max_bytes:
+    if max_bytes > 0 and size > max_bytes:
         raise HTTPException(413, "File exceeds upload size limit.")
 
     try:
         scan = await scan_service.create_scan(
-            db, user=user, trial=trial, scan_type="combined",
+            db, user=user, scan_type="combined",
             source_type="upload", source_ref="",
             source_meta={"filename": filename, "size_bytes": size,
-                         "url": url},
+                         "url": url, "repo_name": repo_name or filename},
             scan_config=_parse_scan_config(scan_config),
+            org_id=await _resolve_org_id(db, user, org_id),
         )
     except ScanError as e:
         raise HTTPException(400, str(e))
@@ -303,7 +360,7 @@ async def create_combined_scan(
         )
     except Exception as e:
         logger.exception("Upload to S3 failed: %s", e)
-        await scan_service.rollback_scan(db, scan, trial, "combined")
+        await scan_service.rollback_scan(db, scan)
         raise HTTPException(500, "Failed to store the uploaded file.")
 
     scan.source_ref = key
@@ -311,14 +368,14 @@ async def create_combined_scan(
     await db.refresh(scan)
 
     try:
-        await _enqueue_after_upload(db, scan, trial)
+        await _enqueue_after_upload(db, scan)
     except Exception as e:
         logger.exception("Enqueue failed: %s", e)
         try:
             storage_service.delete_object(key)
         except Exception:
             pass
-        await scan_service.rollback_scan(db, scan, trial, "combined")
+        await scan_service.rollback_scan(db, scan)
         raise HTTPException(500, "Failed to queue the scan.")
 
     await log_action(
@@ -334,12 +391,13 @@ async def create_combined_scan(
 @router.get("", response_model=ScanListOut)
 async def list_scans(
     limit: int = 50, offset: int = 0,
+    org_id: Optional[UUID] = None,
     user: User = Depends(current_user),
     db: AsyncSession = Depends(db_session),
 ) -> ScanListOut:
     limit = max(1, min(limit, 200))
     rows, total = await scan_service.list_user_scans(
-        db, user.id, limit=limit, offset=offset,
+        db, user.id, limit=limit, offset=offset, org_id=org_id,
     )
     return ScanListOut(
         items=[ScanListItem.model_validate(r) for r in rows],
@@ -584,6 +642,45 @@ async def download_report(
     if scan is None:
         raise HTTPException(404, "Scan not found.")
 
+    if fmt == "sbom":
+        finding_rows = list((await db.execute(
+            select(FindingModel).where(FindingModel.scan_id == scan.id)
+        )).scalars().all())
+        components = []
+        for f in finding_rows:
+            if (f.source or "").upper() not in ("SCA", "IMAGE"):
+                continue
+            name = (f.rule_id or "unknown").split(":", 1)[-1]
+            components.append({
+                "type": "library",
+                "bom-ref": f"{name}@{f.file_path or ''}",
+                "name": name,
+                "version": f.file_path or "unknown",
+                "properties": [{
+                    "name": "fusen:severity", "value": f.severity or "UNKNOWN",
+                }],
+            })
+        bom = {
+            "bomFormat": "CycloneDX",
+            "specVersion": "1.5",
+            "serialNumber": f"urn:uuid:{scan.id}",
+            "version": 1,
+            "metadata": {
+                "component": {
+                    "type": "application", "name": str(scan.id),
+                },
+            },
+            "components": components,
+        }
+        return StreamingResponse(
+            BytesIO(json.dumps(bom, indent=2).encode("utf-8")),
+            media_type="application/json",
+            headers={
+                "Content-Disposition":
+                    f'attachment; filename="scan-{scan.id}.cdx.json"',
+            },
+        )
+
     key_map = {
         "pdf": scan.report_pdf_key,
         "json": scan.report_json_key,
@@ -706,3 +803,18 @@ async def get_scan_feedback(
         )
     ).scalar_one_or_none()
     return ScanFeedbackOut.model_validate(fb) if fb else None
+
+async def _resolve_org_id(db, user: User, org_id: Optional[UUID]) -> Optional[UUID]:
+    """Validate that the user belongs to the target organisation."""
+    if org_id is None:
+        return None
+    from sqlalchemy import select
+    membership = (await db.execute(
+        select(Membership).where(
+            Membership.org_id == org_id, Membership.user_id == user.id,
+        )
+    )).scalar_one_or_none()
+    if membership is None and not user.is_admin:
+        raise HTTPException(403, "You are not a member of this organisation.")
+    return org_id
+

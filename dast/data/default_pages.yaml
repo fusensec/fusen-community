@@ -1,5 +1,5 @@
 # =====================================================================
-# COMPREHENSIVE DEFAULT PAGES DISCOVERY LIST (~200 Paths)
+# DEFAULT PAGES DISCOVERY LIST
 # =====================================================================
 # quick: true  -> Checked in quick mode (recommended for 500+ bulk scans)
 # stack: php   -> Only checked if tech stack strongly matches (>= 80%)

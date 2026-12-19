@@ -12,7 +12,6 @@ from cloud.db.session import (
     get_session_factory,
     init_engine,
 )
-from cloud.services.trial_service import get_or_create_global_config
 from cloud.settings import get_settings
 
 logger = logging.getLogger(__name__)
@@ -24,11 +23,6 @@ async def lifespan(app: FastAPI):
 
     init_engine()
     logger.info("Database engine initialised")
-
-    # Seed global trial config if the table is empty.
-    factory = get_session_factory()
-    async with factory() as session:
-        await get_or_create_global_config(session)
 
     app.state.redis = aioredis.from_url(
         settings.redis_url,

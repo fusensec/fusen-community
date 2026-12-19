@@ -17,10 +17,12 @@ import Account from "./pages/Account";
 import Admin from "./pages/Admin";
 import About from "./pages/About";
 import SelfHosted from "./pages/SelfHosted";
-import Survey from "./pages/Survey";
 import Privacy from "./pages/Privacy";
 import Terms from "./pages/Terms";
 import NotFound from "./pages/NotFound";
+import Docs from "./pages/Docs";
+import Findings from "./pages/Findings";
+import Repositories from "./pages/Repositories";
 import { api } from "./lib/api";
 import { useAuth } from "./lib/auth";
 
@@ -79,8 +81,6 @@ export default function App() {
         <Route path="/privacy" element={<Privacy />} />
         <Route path="/terms" element={<Terms />} />
 
-        {/* Public survey (token-gated) */}
-        <Route path="/survey/:token" element={<Survey />} />
 
         {/* Authenticated */}
         <Route element={<ProtectedRoute />}>
@@ -96,6 +96,9 @@ export default function App() {
             <Route path="/scans/new" element={<ScanSubmit />} />
             <Route path="/scans/:id" element={<ScanDetail />} />
             <Route path="/account" element={<Account />} />
+            <Route path="/docs" element={<Docs />} />
+            <Route path="/findings" element={<Findings />} />
+            <Route path="/repositories" element={<Repositories />} />
 
           </Route>
         </Route>

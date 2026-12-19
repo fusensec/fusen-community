@@ -44,16 +44,16 @@ export default function Privacy() {
               We process your data to:
             </p>
             <ul className="list-disc pl-6 space-y-1">
-              <li>Operate your trial account and deliver scan results</li>
-              <li>Send transactional emails (verification, password reset, trial survey)</li>
-              <li>Enforce quotas and prevent abuse</li>
+              <li>Operate your account and deliver scan results</li>
+              <li>Send transactional emails (verification, password reset)</li>
+              <li>Prevent abuse</li>
               <li>Improve the product based on aggregate usage patterns</li>
             </ul>
             <p>
               <strong>Legal basis (GDPR):</strong> contract performance
               (running your scans), legitimate interest (abuse
-              prevention), and explicit consent (for the trial survey
-              and marketing communication).
+              prevention), and explicit consent (for marketing
+              communication).
             </p>
           </section>
 
@@ -80,10 +80,9 @@ export default function Privacy() {
               4. How long we keep it
             </h2>
             <p>
-              Active trial data is kept for the duration of the trial.
-              After the trial expires, data is retained for 30 days
-              and then permanently deleted from both the database and
-              object storage.
+              Scan data is kept until you delete it. Account deletion
+              removes all your data immediately from both the database
+              and object storage.
             </p>
             <p>
               You can delete your account at any time from Account

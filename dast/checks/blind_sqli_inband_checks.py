@@ -1,7 +1,6 @@
 """In-band blind SQL injection confirmation (boolean-based and time-based).
 
-Distinct from :mod:`blind_sqli_checks`, which defers its verdict to an
-out-of-band callback. Here the signal is visible in the *same* response:
+The signal is visible in the *same* response:
 either a body-shape change between two logically-opposite boolean
 conditions, or a repeatable timing delay from a DBMS sleep primitive.
 

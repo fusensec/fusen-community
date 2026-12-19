@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="420" viewBox="0 0 900 420">
+  <rect width="900" height="420" fill="#0b1120"/>
+  <text x="30" y="38" fill="#e2e8f0" font-family="sans-serif" font-size="20" font-weight="bold">Fusen — architecture</text>
+  <g font-family="sans-serif" font-size="14">
+    <rect x="40" y="80" width="160" height="60" rx="8" fill="#0ea5e9" opacity="0.85"/>
+    <text x="60" y="116" fill="#fff">Web UI (React)</text>
+    <rect x="250" y="80" width="160" height="60" rx="8" fill="#0284c7" opacity="0.85"/>
+    <text x="270" y="116" fill="#fff">REST API (FastAPI)</text>
+    <rect x="460" y="80" width="160" height="60" rx="8" fill="#0369a1" opacity="0.85"/>
+    <text x="480" y="116" fill="#fff">Worker + Supervisor</text>
+    <rect x="670" y="80" width="180" height="60" rx="8" fill="#334155" opacity="0.9"/>
+    <text x="690" y="110" fill="#e2e8f0">CLI (local)</text>
+    <text x="690" y="130" fill="#94a3b8" font-size="12">no DB, files only</text>
+    <g stroke="#38bdf8" stroke-width="2">
+      <line x1="200" y1="110" x2="250" y2="110"/>
+      <line x1="410" y1="110" x2="460" y2="110"/>
+      <line x1="620" y1="110" x2="670" y2="110" stroke-dasharray="5 5"/>
+    </g>
+    <rect x="250" y="200" width="160" height="55" rx="8" fill="#1e293b"/>
+    <text x="270" y="234" fill="#e2e8f0">Postgres</text>
+    <rect x="460" y="200" width="160" height="55" rx="8" fill="#1e293b"/>
+    <text x="480" y="234" fill="#e2e8f0">Redis (RQ queue)</text>
+    <rect x="670" y="200" width="180" height="55" rx="8" fill="#1e293b"/>
+    <text x="690" y="234" fill="#e2e8f0">MinIO (reports)</text>
+    <g stroke="#64748b" stroke-width="2">
+      <line x1="330" y1="140" x2="330" y2="200"/>
+      <line x1="540" y1="140" x2="540" y2="200"/>
+      <line x1="760" y1="140" x2="760" y2="200"/>
+    </g>
+    <rect x="40" y="300" width="810" height="80" rx="8" fill="#0f172a" stroke="#1e293b"/>
+    <text x="60" y="330" fill="#94a3b8" font-size="12">Scanning engines</text>
+    <text x="60" y="355" fill="#e2e8f0">Semgrep (SAST) · Trivy (SCA / secrets / image) · Gitleaks (secrets) · DAST browser (Playwright) · LLM triage (optional)</text>
+  </g>
+</svg>

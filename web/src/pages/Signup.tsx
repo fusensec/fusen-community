@@ -4,7 +4,6 @@ import {
   extractError,
   resendVerification,
   signup,
-  type Trial,
   type User,
 } from "../lib/api";
 import { useAuth } from "../lib/auth";
@@ -61,7 +60,7 @@ export default function Signup() {
       setErr(
         "Please sign up with your business email. Free email " +
         "providers such as Gmail, Yahoo, and Outlook are not " +
-        "accepted for trial accounts.",
+        "accepted for self-hosted accounts.",
       );
       return;
     }
@@ -83,7 +82,7 @@ export default function Signup() {
         company,
         accept_terms: acceptTerms,
       });
-      setUser(data.user as User, data.trial as Trial);
+      setUser(data.user as User);
       setCreatedEmail(data.user.email);
     } catch (e) {
       setErr(extractError(e));
@@ -123,7 +122,7 @@ export default function Signup() {
             {createdEmail}
           </p>
           <p className="text-sm text-slate-500 mb-6 leading-relaxed">
-            Click the link to activate your trial. Until you do, you
+            Click the link to activate your account. Until you do, you
             cannot submit scans. Check your spam folder if you don't
             see it within a minute.
           </p>
@@ -160,10 +159,10 @@ export default function Signup() {
             <LogoFull size={40} />
           </Link>
           <h1 className="text-2xl font-bold text-white">
-            Start your free trial
+            Create your account
           </h1>
           <p className="text-sm text-slate-400 mt-1">
-            No credit card. 30 days, 16 scans included.
+            Self-hosted Community edition — unlimited scans.
           </p>
         </div>
 

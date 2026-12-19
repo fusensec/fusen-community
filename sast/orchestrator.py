@@ -293,6 +293,7 @@ class SastOrchestrator:
         write_json: bool = True,
         write_sarif: bool = True,
         write_baseline_path: Optional[str] = None,
+        report_title: str | None = None,
     ) -> ScanSummary:
         """Execute the full SAST pipeline and return the summary."""
         started = time.time()
@@ -405,7 +406,7 @@ class SastOrchestrator:
         if output_pdf or True:  # PDF is always written
             self.progress.start("Writing PDF report")
             try:
-                pdf_path = self._write_pdf(summary, output_pdf)
+                pdf_path = self._write_pdf(summary, output_pdf, title=report_title)
             finally:
                 self.progress.finish()
 
@@ -438,6 +439,10 @@ class SastOrchestrator:
     def _phase_runners(self, target: str) -> List[Finding]:
         """Run every enabled runner. Each failure is isolated."""
         out: List[Finding] = []
+        semgrep_only = (
+            bool(getattr(self.config, "sast_only_semgrep", False))
+            and not self.no_sast
+        )
 
         if not self.no_sast:
             try:
@@ -452,10 +457,13 @@ class SastOrchestrator:
                 self.warnings.append(f"Semgrep failed: {e}")
                 self.progress.finish("failed")
 
-        if not self.no_sca:
+        if not self.no_sca and not semgrep_only:
             sca_before = len(out)
             try:
-                self.progress.start("Trivy (SCA + secrets)")
+                self.progress.start(
+                    "Trivy (SCA)" if self.no_secrets
+                    else "Trivy (SCA + secrets)"
+                )
                 trivy = self._run_trivy(target)
                 out.extend(trivy)
                 self.progress.finish(
@@ -470,7 +478,7 @@ class SastOrchestrator:
                 self.warnings.append(f"Trivy failed: {e}")
                 self.progress.finish("failed")
 
-        if not self.no_secrets:
+        if not self.no_secrets and not semgrep_only:
             try:
                 self.progress.start("Gitleaks")
                 gl = self._run_gitleaks(target)
@@ -484,6 +492,11 @@ class SastOrchestrator:
                 self.warnings.append(f"Gitleaks failed: {e}")
                 self.progress.finish("failed")
         # --- Language-specific extra tools -------------------
+        # These are SAST engines (Bandit/gosec/Brakeman); they must
+        # not run for standalone SCA/secrets scans or for the
+        # Community Semgrep-only SAST profile.
+        if self.no_sast or semgrep_only:
+            return out
         # Bandit (Python), gosec (Go), Brakeman (Ruby). Each
         # runs only when its language is present in the target
         # and the corresponding enable_* flag is on. Failures are
@@ -1502,6 +1515,7 @@ class SastOrchestrator:
 
     def _write_pdf(
         self, summary: ScanSummary, output_pdf: Optional[str],
+        title: str | None = None,
     ) -> str:
         from sast.reporting.pdf_report import SastReportGenerator
         cfg = self.config
@@ -1527,6 +1541,7 @@ class SastOrchestrator:
             summary=summary,
             company=cfg.report_company,
             author=cfg.report_author,
+            title=title or "",
             include_false_positives=(
                 cfg.report_include_false_positives
             ),

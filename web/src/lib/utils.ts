@@ -23,12 +23,12 @@ export function fmtDuration(seconds: number | null | undefined): string {
 
 export function severityColor(sev: string): string {
   switch ((sev || "").toUpperCase()) {
-    case "CRITICAL": return "bg-red-700 text-white";
-    case "HIGH": return "bg-orange-600 text-white";
-    case "MEDIUM": return "bg-yellow-600 text-black";
-    case "LOW": return "bg-green-600 text-black";
-    case "INFO": return "bg-sky-600 text-white";
-    default: return "bg-slate-600 text-white";
+    case "CRITICAL": return "bg-[#7A0B1F] text-white";
+    case "HIGH": return "bg-[#C0392B] text-white";
+    case "MEDIUM": return "bg-[#E67E22] text-white";
+    case "LOW": return "bg-[#B7950B] text-black";
+    case "INFO": return "bg-[#3498DB] text-white";
+    default: return "bg-[#7F8C8D] text-white";
   }
 }
 

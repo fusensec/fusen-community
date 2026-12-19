@@ -5,14 +5,6 @@ document. Includes target metadata, WAF probe result, detected
 tech stack, per-finding severity badges, evidence, remediation,
 and exploitation steps.
 
-OOB evidence
-------------
-A finding with non-empty ``oob_interactions`` renders an
-"Out-of-band confirmation" block listing each interaction's
-protocol, remote IP, and timestamp. Findings with no OOB evidence
-render exactly as before — the block is conditional on the list
-being non-empty, so a scan with OOB off produces the same output
-it always has.
 """
 from __future__ import annotations
 
@@ -112,13 +104,6 @@ class HtmlReportGenerator:
             ".Medium{background:#eab308;color:black}",
             ".Low{background:#22c55e;color:black}",
             ".Info{background:#3b82f6;color:white}",
-            ".oob-block{margin-top:12px;background:#0c1f2c;"
-            "border-left:3px solid #0ea5e9;border-radius:6px;padding:12px}",
-            ".oob-block dt{color:#7dd3fc;font-size:0.75em;"
-            "text-transform:uppercase;letter-spacing:0.05em;"
-            "font-weight:600}",
-            ".oob-block dd{color:#e0e7f0;font-size:0.85em;margin:2px 0 8px;"
-            "font-family:monospace;word-break:break-all}",
             "</style></head><body><div class=\"container\">",
             "<h1>DAST Security Report</h1>",
             f"<p><b>Target:</b> {_esc(s.target)} | "
@@ -190,38 +175,6 @@ class HtmlReportGenerator:
                 f"border-radius:6px;border-left:3px solid #22c55e;'>"
                 f"{_esc(f.mitigation)}</div>"
             )
-
-        # --- OOB evidence block ----------------------------------
-        # Rendered only when the finding carries OOB interactions.
-        # Empty list means no block, and the finding renders
-        # exactly as it did before OOB support existed.
-        interactions = getattr(f, "oob_interactions", []) or []
-        if interactions:
-            parts.append("<dl class='oob-block'>")
-            parts.append(
-                "<dt style='font-size:0.85em;text-transform:uppercase;"
-                "letter-spacing:0.05em;color:#0ea5e9;font-weight:600;"
-                "margin-bottom:6px;'>Out-of-band confirmation</dt>"
-            )
-            for inter in interactions:
-                proto = str(inter.get("protocol") or "callback").upper()
-                addr = str(inter.get("remote_address") or "unknown")
-                ts = str(inter.get("timestamp") or "unknown time")
-                parts.append(
-                    f"<dd style='margin:0 0 8px 0;'>"
-                    f"<strong>{_esc(proto)}</strong> from "
-                    f"<code style='color:#7dd3fc;'>{_esc(addr)}</code> "
-                    f"at <code style='color:#7dd3fc;'>{_esc(ts)}</code>"
-                    f"</dd>"
-                )
-                raw = str(inter.get("raw") or "").strip()
-                if raw:
-                    parts.append(
-                        f"<dd style='font-size:0.75em;color:#94a3b8;"
-                        f"font-family:monospace;margin:0 0 6px 0;'>"
-                        f"{_esc(raw[:200])}</dd>"
-                    )
-            parts.append("</dl>")
 
         parts.append("</div>")
         return "".join(parts)

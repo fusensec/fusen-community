@@ -18,13 +18,6 @@ const FEATURES = [
     iconColor: "text-cyan-400",
   },
   {
-    Icon: IconSpark,
-    title: "AI / LLM Security",
-    body: "Black-box probes for the OWASP LLM Top 10: prompt injection, system-prompt leakage, sensitive disclosure, output handling, excessive agency, cross-tenant retrieval and unbounded consumption.",
-    accent: "from-violet-500/20 to-transparent",
-    iconColor: "text-violet-400",
-  },
-  {
     Icon: IconPackage,
     title: "Dependencies & Secrets",
     body: "Known-vulnerable packages with fix versions, plus API keys, tokens, JWTs and private keys — reviewed so fixtures and example values do not become noise.",

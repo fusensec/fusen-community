@@ -34,12 +34,8 @@ async def _main(dry_run: bool) -> int:
 
     print()
     print("=== Retention summary ===")
-    print(f"  Trials checked:      {result.trials_checked}")
-    print(f"  Trials deleted:      {result.trials_deleted}")
-    print(f"  Trials skipped:      {result.trials_skipped_s3}")
+    print(f"  Scans checked:       {result.scans_checked}")
     print(f"  Scans deleted:       {result.scans_deleted}")
-    print(f"  S3 uploads deleted:  {result.s3_uploads_deleted}")
-    print(f"  S3 reports deleted:  {result.s3_reports_deleted}")
     if result.errors:
         print(f"  Errors:              {len(result.errors)}")
         for e in result.errors[:10]:
@@ -55,7 +51,7 @@ def cli() -> int:
     )
     parser.add_argument(
         "--dry-run", action="store_true",
-        help="List eligible trials without deleting anything.",
+        help="Preview the retention pass (no-op in Community).",
     )
     args = parser.parse_args()
     return asyncio.run(_main(args.dry_run))

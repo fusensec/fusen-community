@@ -11,7 +11,7 @@ from cloud.db.models.scan import Scan
 from cloud.db.models.user import User
 from cloud.schemas.scan import QueueStatusOut
 from cloud.services import queue_service
-from cloud.services.trial_service import get_or_create_global_config
+from cloud.settings import get_settings
 
 router = APIRouter(prefix="/queue", tags=["queue"])
 
@@ -24,7 +24,6 @@ async def status(
     length = queue_service.queue_length()
     running = queue_service.running_job()
 
-    cfg = await get_or_create_global_config(db)
     worker_count = queue_service.worker_count()
 
     my_position = None
@@ -52,6 +51,11 @@ async def status(
         running=running,
         eta_seconds=eta,
         your_position=my_position,
-        worker_concurrency=int(cfg.worker_concurrency),
+        worker_concurrency=(
+            queue_service.get_worker_concurrency()
+            or int(get_settings().worker_concurrency)
+        ),
+        worker_concurrency_by_queue=queue_service.all_worker_concurrency(),
+        queue_depth_by_queue=queue_service.queue_depths(),
         workers_alive=worker_count,
     )

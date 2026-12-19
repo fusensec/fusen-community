@@ -11,7 +11,10 @@ import "./index.css";
 const qc = new QueryClient({
   defaultOptions: {
     queries: {
-      retry: 1,
+      retry: (failureCount, error: any) => {
+        if (error?.response?.status === 401 || error?.response?.status === 403) return false;
+        return failureCount < 1;
+      },
       refetchOnWindowFocus: false,
       staleTime: 10_000,
     },

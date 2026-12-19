@@ -1,4 +1,4 @@
-# Cloud Trial — Local Deployment
+# Community Cloud — Local Deployment
 
 ## Prerequisites
 - Docker + Docker Compose v2

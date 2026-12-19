@@ -18,7 +18,7 @@ export const PROFILES = [
     id: "normal",
     name: "Normal",
     tagline: "Balanced everyday scan",
-    detail: "100 pages, depth 10, 5 requests/s. In-band checks: XSS, SQLi, CSRF, DOM XSS, headers, cookies, TLS, dangerous methods. No out-of-band probes.",
+    detail: "100 pages, depth 10, 5 requests/s. In-band checks: XSS, SQLi, CSRF, DOM XSS, headers, cookies, TLS, dangerous methods. In-band checks only.",
   },
 ];
 
@@ -27,19 +27,8 @@ type Group = { label: string; description?: string; checks: Check[] };
 
 // Every registered check from dast/attack_taxonomy.py, grouped so a user
 // can tick a whole category or pick individual sub-checks. `note` marks
-// checks that are slow, state-changing or need out-of-band infrastructure.
+// checks that are slow or state-changing.
 export const CHECK_GROUPS: Group[] = [
-  {
-    label: "AI / LLM",
-    description: "7 implemented OWASP LLM Top 10 probes on detected AI endpoints (LLM01/02/05/06/07/08/10).",
-    checks: [
-      {
-        name: "llm-security",
-        label: "7 implemented probes: LLM01/02/05/06/07/08/10",
-        note: "Other LLM Top 10 categories are not implemented yet",
-      },
-    ],
-  },
   {
     label: "API & network",
     description: "API schemas, captured traffic, routes and network-level flaws.",
@@ -50,10 +39,9 @@ export const CHECK_GROUPS: Group[] = [
       { name: "http-methods", label: "Dangerous HTTP methods" },
       { name: "idor", label: "IDOR / object-level access candidates" },
       { name: "graphql", label: "GraphQL introspection / queries" },
-      { name: "websocket-cswsh", label: "WebSocket cross-site hijacking", note: "comprehensive" },
+      { name: "websocket-cswsh", label: "WebSocket cross-site hijacking" },
       { name: "host-header", label: "Host header injection" },
       { name: "cache-poisoning", label: "Cache poisoning" },
-      { name: "exploit-db-scan", label: "Nuclei template confirmation" },
     ],
   },
   {
@@ -70,21 +58,16 @@ export const CHECK_GROUPS: Group[] = [
       { name: "mass-assignment", label: "Mass assignment" },
       { name: "prototype-pollution", label: "Prototype pollution" },
       { name: "jwt", label: "JWT weaknesses" },
-      { name: "jwt-alg-confusion", label: "JWT algorithm confusion", note: "comprehensive" },
+      { name: "jwt-alg-confusion", label: "JWT algorithm confusion" },
       { name: "open-redirect", label: "Open redirect" },
     ],
   },
   {
-    label: "Blind / OOB & heavy",
-    description: "Slow or state-changing. Need OOB infrastructure and the comprehensive tier.",
+    label: "Heavy checks",
+    description: "Slow or state-changing checks.",
     checks: [
-      { name: "blind-xxe", label: "Blind XXE", note: "OOB" },
-      { name: "blind-ssrf", label: "Blind SSRF", note: "OOB" },
-      { name: "blind-rce", label: "Blind RCE", note: "OOB" },
-      { name: "blind-sqli", label: "Blind SQLi (OOB)", note: "OOB" },
-      { name: "log4shell", label: "Log4Shell callback", note: "OOB" },
       { name: "file-upload", label: "Unrestricted file upload", note: "state-changing" },
-      { name: "request-smuggling", label: "CL/TE request smuggling", note: "comprehensive" },
+      { name: "request-smuggling", label: "CL/TE request smuggling" },
       { name: "race-condition", label: "Race condition", note: "state-changing" },
     ],
   },
@@ -101,7 +84,7 @@ export const CHECK_GROUPS: Group[] = [
       { name: "client-validation", label: "Client-side-only validation" },
       { name: "csrf", label: "Missing CSRF tokens" },
       { name: "default-credentials", label: "Default / weak credentials", note: "max 2 tries per username; stops on lockout" },
-      { name: "oauth-misconfig", label: "OAuth misconfiguration", note: "comprehensive" },
+      { name: "oauth-misconfig", label: "OAuth misconfiguration" },
     ],
   },
   {
@@ -125,15 +108,24 @@ export const CHECK_GROUPS: Group[] = [
   },
   {
     label: "Crypto",
-    description: "Transport and post-quantum readiness (INFO-level inventory).",
+    description: "Transport security (TLS version / cipher / certificate).",
     checks: [
       { name: "tls-config", label: "Weak TLS version / cipher / certificate" },
-      { name: "pqc-tls", label: "Post-quantum TLS inventory", note: "INFO" },
     ],
   },
 ];
 
 const AUTH_TYPES = ["form", "cookie", "bearer", "basic", "header"];
+
+function parseRecordedSteps(raw: string | undefined): Record<string, unknown>[] | undefined {
+  if (!raw || !raw.trim()) return undefined;
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 export default function ScanOptions({ value, onChange }: {
   value: ScanConfig;
@@ -141,6 +133,8 @@ export default function ScanOptions({ value, onChange }: {
 }) {
   const [rawChecks, setRawChecks] = useState("");
   const [authEnabled, setAuthEnabled] = useState(false);
+  const [showRecorder, setShowRecorder] = useState(false);
+  const [recorderError, setRecorderError] = useState("");
   const [auth, setAuth] = useState<Record<string, string>>({
     type: "form",
     url: "",
@@ -155,6 +149,7 @@ export default function ScanOptions({ value, onChange }: {
     token: "",
     header_name: "Authorization",
     header_value: "",
+    recorded_steps: "",
   });
 
   const buildAuth = (
@@ -169,10 +164,11 @@ export default function ScanOptions({ value, onChange }: {
         login: {
           url: a.url,
           fields: {
-            [a.username_field || "username"]: a.username,
-            [a.password_field || "password"]: a.password,
+            username: a.username,
+            password: a.password,
           },
           success: { url_contains: a.success_url || "" },
+          steps: parseRecordedSteps(a.recorded_steps) || [],
         },
       };
     }
@@ -309,22 +305,74 @@ export default function ScanOptions({ value, onChange }: {
                   value={auth.url}
                   onChange={(e) => setAuthField("url", e.target.value)} />
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <input className="input" placeholder="Username field name"
-                    value={auth.username_field}
-                    onChange={(e) => setAuthField("username_field", e.target.value)} />
-                  <input className="input" placeholder="Password field name"
-                    value={auth.password_field}
-                    onChange={(e) => setAuthField("password_field", e.target.value)} />
-                  <input className="input" placeholder="Username"
+                  <input className="input" placeholder="Username (value)"
                     value={auth.username}
                     onChange={(e) => setAuthField("username", e.target.value)} />
-                  <input className="input" type="password" placeholder="Password"
+                  <input className="input" type="password" placeholder="Password (value)"
                     value={auth.password}
                     onChange={(e) => setAuthField("password", e.target.value)} />
                 </div>
+                <p className="text-[11px] text-slate-500">
+                  Fusen detects the real HTML id/name for username and password
+                  automatically (txtUser, pass, email, etc.). Only the values
+                  are entered here.
+                </p>
                 <input className="input" placeholder="Success URL contains (e.g. /dashboard)"
                   value={auth.success_url}
                   onChange={(e) => setAuthField("success_url", e.target.value)} />
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    className="btn-ghost text-xs"
+                    onClick={() => setShowRecorder((v) => !v)}
+                  >
+                    Record with browser
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-ghost text-xs"
+                    onClick={async () => {
+                      try {
+                        const text = await navigator.clipboard.readText();
+                        if (text) setAuthField("recorded_steps", text);
+                      } catch {
+                        setRecorderError("Clipboard read failed — paste manually.");
+                      }
+                    }}
+                  >
+                    Paste from clipboard
+                  </button>
+                </div>
+                {showRecorder && (
+                  <div className="mt-2 rounded border border-sky-900/60 bg-sky-950/30 p-3 text-[11px] leading-relaxed text-slate-300">
+                    <b>Automatic recording:</b> install the Fusen Login Recorder
+                    browser extension from <code>extensions/chrome-login-recorder/</code>
+                    (Developer mode → Load unpacked). Start recording, log in,
+                    stop, then click <b>Copy steps JSON</b> and paste here.
+                    Passwords are never recorded.
+                  </div>
+                )}
+                {recorderError && (
+                  <p className="mt-1 text-[11px] text-red-400">{recorderError}</p>
+                )}
+                <label className="label mt-2">Recorded steps (JSON, optional)</label>
+                <textarea
+                  className="input min-h-[110px] font-mono text-xs"
+                  placeholder='[{"type":"wait_for","selector":"input[name=otp]"},{"type":"fill","selector":"input[name=otp]","value":"123456"}]'
+                  value={auth.recorded_steps || ""}
+                  onChange={(e) => setAuthField("recorded_steps", e.target.value)}
+                />
+                <p className="mt-1 text-[11px] text-slate-500">
+                  Replayed after login. Types: fill, click, select, check, press,
+                  navigate, wait, wait_for, expect_url. Env vars such as
+                  {'${SCANNER_TEST_OTP}'} are expanded by the backend.
+                </p>
+                {!!auth.recorded_steps?.trim() && !parseRecordedSteps(auth.recorded_steps) && (
+                  <p className="mt-1 text-[11px] text-red-400">
+                    Invalid JSON — steps will be ignored.
+                  </p>
+                )}
+
               </>
             )}
             {auth.type === "cookie" && (

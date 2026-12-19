@@ -73,9 +73,9 @@ export default function DashboardMockup() {
           {/* Findings list */}
           <div className="space-y-1.5">
             {[
-              { r: "formatted-sql-string", s: "HIGH", c: "bg-orange-600" },
-              { r: "hardcoded-credential", s: "CRITICAL", c: "bg-red-700" },
-              { r: "missing-integrity", s: "MEDIUM", c: "bg-yellow-600" },
+              { r: "formatted-sql-string", s: "HIGH", c: "bg-[#C0392B]" },
+              { r: "hardcoded-credential", s: "CRITICAL", c: "bg-[#7A0B1F]" },
+              { r: "missing-integrity", s: "MEDIUM", c: "bg-[#E67E22]" },
             ].map((f) => (
               <div
                 key={f.r}

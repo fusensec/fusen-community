@@ -1,3 +1,8 @@
+# Community edition: SAST runs Semgrep only. SCA/secrets remain
+# available as standalone scan types.
+edition:
+  only_semgrep: true
+
 # ====================================================================
 # SAST Tool Configuration
 # ====================================================================
@@ -69,6 +74,10 @@ sca:
   scanners:
     - vuln
     - secret
+    - license
+  license_policy:
+    deny: ["GPL-3.0", "AGPL-3.0", "SSPL-1.0"]
+    allow: []
   severity:
     - CRITICAL
     - HIGH

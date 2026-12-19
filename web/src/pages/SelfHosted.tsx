@@ -19,13 +19,12 @@ const INCLUDED = [
   {
     Icon: IconLock,
     title: "Modern attack surfaces",
-    body: "OWASP LLM Top 10 probes for AI endpoints, post-quantum TLS inventory, API walkers and out-of-band blind checks in the deepest profile.",
+    body: "API walkers, injection and XSS checks, container image scanning and secret detection in every profile.",
   },
 ];
 
 const CONTROLS = [
-  "Four scan profiles: quick, normal, comprehensive and custom",
-  "Custom profile runs only the check families you select",
+  "Two scan profiles: quick and normal",
   "Authenticated scans: form, cookie, bearer, basic or header auth",
   "Credentials encrypted before they are stored; never written to reports",
   "Target validation blocks private and link-local addresses",
@@ -47,7 +46,7 @@ export default function SelfHosted() {
               Run the same scanner in your own environment
             </h1>
             <p className="text-lg text-slate-400 leading-relaxed max-w-2xl mx-auto mb-9">
-              The hosted trial and the self-hosted stack share the same
+              The self-hosted Community stack uses the same
               engine and the same checks. Deploy with Docker Compose,
               point it at your targets and keep the results where you
               want them.
@@ -57,7 +56,7 @@ export default function SelfHosted() {
                 to="/signup"
                 className="group inline-flex items-center justify-center gap-2 px-6 py-3 rounded-lg bg-gradient-to-b from-sky-400 to-sky-600 text-white font-medium shadow-lg shadow-sky-500/25 hover:from-sky-300 hover:to-sky-500 transition-all"
               >
-                Start free trial
+                Get started
                 <IconArrow className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
               </Link>
               <a
@@ -145,7 +144,7 @@ docker compose up -d --build`}
               to="/signup"
               className="inline-flex items-center justify-center px-7 py-3.5 rounded-lg bg-gradient-to-b from-sky-400 to-sky-600 text-white font-medium shadow-lg shadow-sky-500/25 hover:from-sky-300 hover:to-sky-500 transition-all"
             >
-              Start free trial
+              Get started
             </Link>
           </div>
         </section>

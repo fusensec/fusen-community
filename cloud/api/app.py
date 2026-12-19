@@ -6,14 +6,28 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from cloud.api.lifespan import lifespan
 from cloud.api.routes import (
-    admin, auth, contact, health, queue, scans, trial, support, survey, user,
+    admin, auth, contact, dashboard, health, queue, scans, schedules, support, user,
 )
 from cloud.settings import get_settings
+_EDITION = "community"
+
+
+def _verify_edition() -> None:
+    """Refuse to run this edition under a different SCANNER_MODE."""
+    import os
+    mode = os.environ.get("SCANNER_MODE", "").strip().lower()
+    if mode and mode != _EDITION:
+        raise RuntimeError(
+            f"This build is Fusen {_EDITION}, but SCANNER_MODE={mode!r}. "
+            f"Set SCANNER_MODE={_EDITION!r} or deploy the {mode} edition."
+        )
+
 
 API_PREFIX = "/api/v1"
 
 
 def create_app() -> FastAPI:
+    _verify_edition()
     settings = get_settings()
 
     app = FastAPI(
@@ -36,13 +50,13 @@ def create_app() -> FastAPI:
     app.include_router(health.router)
     app.include_router(health.router, prefix=API_PREFIX)
     app.include_router(auth.router, prefix=API_PREFIX)
-    app.include_router(trial.router, prefix=API_PREFIX)
     app.include_router(admin.router, prefix=API_PREFIX)
+    app.include_router(dashboard.router, prefix=API_PREFIX)
     app.include_router(scans.router, prefix=API_PREFIX)
+    app.include_router(schedules.router, prefix=API_PREFIX)
     app.include_router(queue.router, prefix=API_PREFIX)
     app.include_router(contact.router, prefix=API_PREFIX)
     app.include_router(support.router, prefix=API_PREFIX)
-    app.include_router(survey.router, prefix=API_PREFIX)
     app.include_router(user.router, prefix=API_PREFIX)
 
 

@@ -47,7 +47,7 @@ export default function MarketingNav() {
             to="/signup"
             className="text-sm font-medium px-4 py-2 rounded-lg bg-gradient-to-b from-sky-400 to-sky-600 text-white shadow-lg shadow-sky-500/20 hover:from-sky-300 hover:to-sky-500 transition-all"
           >
-            Start trial
+            Get started
           </Link>
         </div>
       </div>

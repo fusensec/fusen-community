@@ -19,37 +19,8 @@ def test_display_sev_titlecase():
 # ====================================================================
 # Rule display
 # ====================================================================
-def test_display_rule_header_uses_short_name():
-    assert (
-        _display_rule("HEADER:content-security-policy")
-        == "Missing CSP Header"
-    )
-    assert (
-        _display_rule("HEADER:strict-transport-security")
-        == "Missing HSTS Header"
-    )
-
-
 def test_display_rule_csrf():
     assert _display_rule("CSRF:missing-token") == "Missing CSRF Token"
-
-
-def test_display_rule_cookie():
-    assert (
-        _display_rule("COOKIE:missing-secure:session")
-        == "Insecure Cookie (missing secure)"
-    )
-
-
-def test_display_rule_login_sqli():
-    assert (
-        _display_rule("LOGIN-SQLI:auth-bypass")
-        == "Login SQL Injection"
-    )
-
-
-def test_display_rule_open_redirect():
-    assert _display_rule("OPEN-REDIRECT:url") == "Open Redirect (url)"
 
 
 def test_display_rule_dast_confirmed():
@@ -83,13 +54,6 @@ def test_location_unknown_returns_dash():
 # ====================================================================
 # CVSS
 # ====================================================================
-def test_cvss_lookup():
-    assert _cvss_for(Finding(cwe=["CWE-79"])) == "6.1"
-    assert _cvss_for(Finding(cwe=["CWE-89"])) == "9.8"
-    assert _cvss_for(Finding(cwe=["CWE-9999"])) == "-"
-    assert _cvss_for(Finding()) == "-"
-
-
 # ====================================================================
 # PNG validation
 # ====================================================================

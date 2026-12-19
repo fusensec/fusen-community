@@ -1,32 +1,32 @@
 import { FormEvent, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
 import {
-  combinedScan, extractError, getTrial, resendVerification,
+  combinedScan, extractError, imageScan, resendVerification,
   uploadScan, urlScan,
 } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { useToast } from "../components/Toast";
 import ScanOptions, { ScanConfig } from "../components/ScanOptions";
 
-type Mode = "upload" | "url" | "combined";
+type Mode = "upload" | "url" | "combined" | "image";
 
-// SCA and secrets scans are standalone upload-based scan types. The
-// backend still counts them with their own quota fields.
+// SCA and secrets scans are standalone upload-based scan types.
 const SCAN_TYPE_LABELS: Record<string, string> = {
   sast: "SAST — source code",
   dast: "DAST — live URL",
   sca: "SCA — dependencies",
   secrets: "Secrets — credentials in source",
   combined: "Combined — code + URL",
+  iac: "IaC — Terraform / Kubernetes / CloudFormation",
 };
 
 export default function ScanSubmit() {
   const { user } = useAuth();
   const [mode, setMode] = useState<Mode>("upload");
   const [scanType, setScanType] = useState("sast");
+  const [repoName, setRepoName] = useState("");
   const [file, setFile] = useState<File | null>(null);
-  const [url, setUrl] = useState("https://");
+  const [url, setUrl] = useState("");
   const [scanConfig, setScanConfig] = useState<ScanConfig>({
     profile: "normal",
   });
@@ -36,11 +36,6 @@ export default function ScanSubmit() {
   const [resendSent, setResendSent] = useState(false);
   const nav = useNavigate();
   const toast = useToast();
-
-  const { data: trial } = useQuery({
-    queryKey: ["trial"],
-    queryFn: getTrial,
-  });
 
   // --- Verification gate -----------------------------------------
   if (user && !user.email_verified) {
@@ -102,20 +97,30 @@ export default function ScanSubmit() {
     );
   }
 
+  function deriveRepoName(): string {
+    if (mode === "url" || mode === "combined") {
+      try { return new URL(url).host || "dast-target"; }
+      catch { return url || "dast-target"; }
+    }
+    if (mode === "image") {
+      return (url.split("/").pop() || "image-target").split(":")[0];
+    }
+    if (file) return file.name.replace(/\.[^.]+$/, "") || mode;
+    return mode;
+  }
+
   // --- Normal scan form ------------------------------------------
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
     setErr("");
-    const maxMb = trial?.limits?.max_source_upload_mb ?? 100;
-    if (file && mode !== "url" && file.size > maxMb * 1024 * 1024) {
-      const msg =
-        `Archive is ${(file.size / 1024 / 1024).toFixed(0)} MB. ` +
-        `The limit is ${maxMb} MB — remove build output, ` +
-        `node_modules, .git and virtualenvs, then try again.`;
+    const isSastUpload = mode === "upload" && scanType === "sast";
+    if (isSastUpload && !repoName.trim()) {
+      const msg = "Repository name is required for SAST scans.";
       setErr(msg);
       toast.error(msg);
       return;
     }
+    const finalName = repoName.trim() || deriveRepoName();
     setBusy(true);
     try {
       let scan;
@@ -124,12 +129,17 @@ export default function ScanSubmit() {
         if (!url || url === "https://") {
           throw new Error("Please enter a URL.");
         }
-        scan = await combinedScan(file, url, scanConfig);
+        scan = await combinedScan(file, url, scanConfig, finalName);
       } else if (mode === "upload") {
         if (!file) throw new Error("Please choose an archive.");
-        scan = await uploadScan(file, scanType, scanConfig);
+        scan = await uploadScan(file, scanType, scanConfig, finalName);
+      } else if (mode === "image") {
+        if (!url || url === "https://") {
+          throw new Error("Please enter an image reference.");
+        }
+        scan = await imageScan(url, scanConfig, finalName);
       } else {
-        scan = await urlScan(url, scanType, scanConfig);
+        scan = await urlScan(url, scanType, scanConfig, finalName);
       }
       toast.success("Scan queued. Redirecting...");
       nav(`/scans/${scan.id}`);
@@ -142,23 +152,22 @@ export default function ScanSubmit() {
     }
   }
 
-  const allowed = (trial?.limits.allowed_scan_types || [
-    "sast",
-    "dast",
-    "sca",
-    "secrets",
-    "combined",
-  ]).filter((t: string) =>
-    ["sast", "dast", "sca", "secrets", "combined"].includes(t),
-  );
+  const allowed = ["sast", "dast", "sca", "secrets", "combined", "iac"];
 
   const ModeBtn = ({ m, label }: { m: Mode; label: string }) => (
     <button
       type="button"
       onClick={() => {
         setMode(m);
-        if (m === "url") setScanType("dast");
+        if (m === "url" || m === "combined") {
+          setScanType("dast");
+          setUrl((v) => v || "https://");
+        }
         if (m === "upload") setScanType("sast");
+        if (m === "image") {
+          setScanType("image");
+          setUrl("");
+        }
       }}
       className={mode === m ? "btn-primary" : "btn-secondary"}
     >
@@ -174,6 +183,7 @@ export default function ScanSubmit() {
         <ModeBtn m="upload" label="Upload archive" />
         <ModeBtn m="url" label="Scan URL" />
         <ModeBtn m="combined" label="Combined (code + URL)" />
+        <ModeBtn m="image" label="Container image" />
       </div>
 
       {mode === "combined" && (
@@ -191,13 +201,28 @@ export default function ScanSubmit() {
       )}
 
       <form onSubmit={onSubmit} className="card space-y-5">
+        <div>
+          <label className="label">Repository / target name (required for SAST)</label>
+          <input
+            className="input"
+            required={mode === "upload" && scanType === "sast"}
+            value={repoName}
+            onChange={(e) => setRepoName(e.target.value)}
+            placeholder="e.g. my-api-repo, acme-web, or mail.example.com"
+          />
+          <p className="text-xs text-slate-500 mt-1">
+            Required for SAST. Other scan types derive it from the target
+            if left empty.
+          </p>
+        </div>
+
         {err && (
           <div className="bg-red-950 border border-red-800 text-red-200 text-sm rounded-md p-3">
             {err}
           </div>
         )}
 
-        {mode !== "combined" && (
+        {mode === "upload" && (
           <div>
             <label className="label">Scan type</label>
             <select
@@ -206,11 +231,7 @@ export default function ScanSubmit() {
               className="input"
             >
               {allowed
-                .filter((t: string) =>
-                  mode === "url"
-                    ? t === "dast"
-                    : t !== "dast" && t !== "combined",
-                )
+                .filter((t: string) => t !== "dast" && t !== "combined")
                 .map((t: string) => (
                   <option key={t} value={t}>
                     {SCAN_TYPE_LABELS[t] || t.toUpperCase()}
@@ -220,7 +241,7 @@ export default function ScanSubmit() {
           </div>
         )}
 
-        {mode !== "url" && (
+        {(mode === "upload" || mode === "combined") && (
           <div>
             <label className="label">
               Archive (.zip, .tar, .tar.gz, .tgz)
@@ -234,35 +255,34 @@ export default function ScanSubmit() {
               className="input file:mr-3 file:rounded file:border-0 file:bg-slate-700 file:px-3 file:py-1 file:text-slate-100"
             />
             <p className="text-xs text-slate-500 mt-1">
-              Max size: {trial?.limits?.max_source_upload_mb ?? 100} MB.
-              Exclude node_modules, .git, venv and build output.
-              {file && file.size > (trial?.limits?.max_source_upload_mb ?? 100) * 1024 * 1024 && (
-                <span className="block text-red-400 mt-1">
-                  This file is too large — it will be rejected before upload.
-                </span>
-              )}
+              No size limit. Exclude node_modules, .git, venv and build
+              output for faster scans.
             </p>
           </div>
         )}
 
         {mode !== "upload" && (
           <div>
-            <label className="label">Target URL</label>
+            <label className="label">
+              {mode === "image" ? "Image source (reference, URL or tar path)" : "Target URL"}
+            </label>
             <input
-              type="url"
+              type={mode === "image" ? "text" : "url"}
               required
               value={url}
               onChange={(e) => setUrl(e.target.value)}
               className="input"
-              placeholder="https://example.com"
+              placeholder={mode === "image" ? "redis:7-alpine or ghcr.io/org/image:tag" : "https://example.com"}
             />
             <p className="text-xs text-slate-500 mt-1">
-              Only scan targets you own or have permission to test.
+              {mode === "image"
+              ? "Registry URLs are accepted, e.g. https://ghcr.io/org/image:tag or a Docker Hub repository link. Plain references and mounted .tar paths work too."
+              : "Only scan targets you own or have permission to test."}
             </p>
           </div>
         )}
 
-        {mode !== "upload" && (
+        {(mode === "url" || mode === "combined") && (
           <div className="border-t border-slate-800 pt-5">
             <h2 className="text-lg font-semibold text-white mb-4">
               Scan options
@@ -280,74 +300,6 @@ export default function ScanSubmit() {
         </button>
       </form>
 
-      {trial && (
-        <div className="card">
-          <h3 className="text-sm font-semibold text-white mb-3">
-            Quota
-          </h3>
-          <div className="grid grid-cols-3 gap-4 text-xs">
-            <Quota
-              label="SAST"
-              used={trial.sast_scans_used}
-              max={trial.limits.max_sast_scans}
-            />
-            <Quota
-              label="DAST"
-              used={trial.dast_scans_used}
-              max={trial.limits.max_dast_scans}
-            />
-            <Quota
-              label="SCA"
-              used={trial.sca_scans_used}
-              max={trial.limits.max_sca_scans}
-            />
-            <Quota
-              label="Secrets"
-              used={trial.secrets_scans_used}
-              max={trial.limits.max_secrets_scans}
-            />
-            <Quota
-              label="Combined"
-              used={trial.combined_scans_used}
-              max={trial.limits.max_combined_scans}
-            />
-          </div>
-          <p className="text-xs text-slate-500 mt-3 leading-relaxed">
-            SAST and combined scans include dependency and secret checks
-            in one pass. SCA and secrets are also available as standalone
-            upload scans, each with its own quota.
-          </p>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function Quota({
-  label,
-  used,
-  max,
-}: {
-  label: string;
-  used: number;
-  max: number;
-}) {
-  const pct = max > 0 ? Math.min(100, (used / max) * 100) : 0;
-  const full = used >= max;
-  return (
-    <div>
-      <div className="flex justify-between text-slate-400 mb-1">
-        <span>{label}</span>
-        <span className={full ? "text-red-400 font-semibold" : ""}>
-          {used} / {max}
-        </span>
-      </div>
-      <div className="h-1.5 bg-slate-800 rounded overflow-hidden">
-        <div
-          className={`h-full ${full ? "bg-red-500" : "bg-accent-500"}`}
-          style={{ width: `${pct}%` }}
-        />
-      </div>
     </div>
   );
 }

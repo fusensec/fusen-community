@@ -4,7 +4,7 @@ export default function DeploymentOptions() {
   const options = [
     {
       Icon: IconCloud,
-      title: "Cloud Trial",
+      title: "Cloud deployment",
       body: "Start in the browser. Upload code, run scans, see results. Best for evaluating whether we fit your workflow.",
       highlight: false,
     },
@@ -27,7 +27,7 @@ export default function DeploymentOptions() {
             Try it in the cloud. Run it where you want.
           </h2>
           <p className="text-lg text-slate-400 leading-relaxed">
-            The hosted trial gets you scanning in minutes. When you
+            Deploy the Community stack in minutes. When you
             are ready, the same stack runs on your own machine with
             Docker Compose.
           </p>

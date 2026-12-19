@@ -1,3 +1,5 @@
+import { SEVERITY_HEX } from "../lib/severityColors";
+import { scanSource } from "../lib/scanDisplay";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams, useNavigate } from "react-router-dom";
 import { useState } from "react";
@@ -48,10 +50,11 @@ export default function ScanDetail() {
   const [err, setErr] = useState("");
   const [tab, setTab] = useState<Tab>("findings");
 
-  const { data: scan, isLoading } = useQuery({
+  const { data: scan, isLoading, error } = useQuery({
     queryKey: ["scan", id],
     queryFn: async () => (await getScan(id)) as DetailScan,
     refetchInterval: (q) => {
+      if (q.state.error) return false;
       const data = q.state.data;
       if (!data) return 3000;
       return data.status === "queued" || data.status === "running"
@@ -85,6 +88,20 @@ export default function ScanDetail() {
       toast.error(m);
     },
   });
+
+  if (error) {
+    return (
+      <div className="card text-center py-16 space-y-3">
+        <p className="text-slate-300">
+          Cannot open this scan: {extractError(error)}.
+        </p>
+        <p className="text-slate-500 text-xs">
+          Your session may have expired. Sign in again and retry.
+        </p>
+        <Link to="/login" className="btn-primary text-xs">Sign in</Link>
+      </div>
+    );
+  }
 
   if (isLoading || !scan) {
     return (
@@ -135,6 +152,13 @@ export default function ScanDetail() {
           <h1 className="text-2xl font-bold text-white mt-1 flex items-center gap-3">
             <span className="uppercase">{scan.type}</span>
             <StatusBadge status={scan.status} />
+            {(scan.summary?.new_findings !== undefined ||
+              scan.summary?.fixed_findings !== undefined) && (
+              <span className="text-xs text-slate-300">
+                New: <b className="text-red-400">{scan.summary?.new_findings ?? 0}</b>
+                {" · "}Fixed: <b className="text-emerald-400">{scan.summary?.fixed_findings ?? 0}</b>
+              </span>
+            )}
             {corrCount > 0 && (
               <span className="text-xs font-semibold uppercase tracking-wide bg-accent-500 text-white px-2 py-1 rounded">
                 {corrCount} confirmed
@@ -142,9 +166,7 @@ export default function ScanDetail() {
             )}
           </h1>
           <p className="text-sm text-slate-400 mt-1">
-            {scan.source_type === "upload"
-              ? scan.source_meta?.filename
-              : scan.source_ref}
+            {scanSource(scan)}
           </p>
         </div>
 
@@ -212,12 +234,12 @@ export default function ScanDetail() {
         <Kpi
           label="Critical"
           value={String(sev.CRITICAL ?? 0)}
-          className="text-red-400"
+          color={SEVERITY_HEX.CRITICAL}
         />
         <Kpi
           label="High"
           value={String(sev.HIGH ?? 0)}
-          className="text-orange-400"
+          color={SEVERITY_HEX.HIGH}
         />
         <Kpi
           label="Confirmed"
@@ -491,17 +513,22 @@ function Kpi({
   label,
   value,
   className,
+  color,
 }: {
   label: string;
   value: string;
   className?: string;
+  color?: string;
 }) {
   return (
     <div className="card">
       <p className="text-xs uppercase tracking-wide text-slate-500 mb-1">
         {label}
       </p>
-      <p className={`text-2xl font-bold ${className || "text-white"}`}>
+      <p
+        className={`text-2xl font-bold ${className || (color ? "" : "text-white")}`}
+        style={color ? { color } : undefined}
+      >
         {value}
       </p>
     </div>

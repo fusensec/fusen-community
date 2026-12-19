@@ -1,43 +1,69 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import {
-  adminGetConfig,
   adminListFeedback,
   adminListScans,
   adminListSupportTickets,
-  adminListSurveys,
-  adminListTrials,
   adminPatchSupportTicket,
   adminReplyToTicket,
-  adminUpdateConfig,
   extractError,
   queueStatus,
-  type GlobalConfig,
+  setWorkerConcurrency,
 } from "../lib/api";
 import { fmtDate } from "../lib/utils";
 import { useToast } from "../components/Toast";
 
+const ADMIN_EDITION: string = "Community";
+
+const QUEUE_INFO: Record<string, string> = {
+  scanner: "Legacy / general scan queue",
+  sast: "Source code SAST scans",
+  dast: "URL / DAST scans",
+  sca: "Dependency (SCA) scans",
+  secrets: "Secret scanning",
+  combined: "Combined code + URL scans",
+  image: "Container image scans",
+  iac: "Infrastructure-as-code scans",
+};
+
+function Stat({
+  label, value, hint,
+}: { label: string; value: string | number; hint?: string }) {
+  return (
+    <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-4">
+      <p className="text-xs uppercase tracking-wide text-slate-500 mb-1">{label}</p>
+      <p className="text-2xl font-bold text-white">{value}</p>
+      {hint && <p className="mt-1 text-[11px] text-slate-500">{hint}</p>}
+    </div>
+  );
+}
+
 export default function Admin() {
   const qc = useQueryClient();
   const toast = useToast();
-  const [cfg, setCfg] = useState<GlobalConfig | null>(null);
-  const [err, setErr] = useState("");
-  const [ok, setOk] = useState("");
   const [scanFilter, setScanFilter] = useState<string>("");
+  const [concurrencyBy, setConcurrencyBy] = useState<Record<string, number>>({});
 
-  const { data: config } = useQuery({
-    queryKey: ["admin", "config"],
-    queryFn: adminGetConfig,
-  });
-  const { data: trials } = useQuery({
-    queryKey: ["admin", "trials"],
-    queryFn: () => adminListTrials(),
-    refetchInterval: 15_000,
-  });
   const { data: queue } = useQuery({
     queryKey: ["admin", "queue"],
     queryFn: queueStatus,
     refetchInterval: 5_000,
+  });
+
+  useEffect(() => {
+    if (queue?.worker_concurrency_by_queue) {
+      setConcurrencyBy(queue.worker_concurrency_by_queue);
+    }
+  }, [queue?.worker_concurrency_by_queue]);
+
+  const concurrencyMutation = useMutation({
+    mutationFn: ({ q, n }: { q: string; n: number }) =>
+      setWorkerConcurrency(n, q),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["admin", "queue"] });
+      toast.success("Worker concurrency updated.");
+    },
+    onError: (e) => toast.error(extractError(e)),
   });
   const { data: tickets } = useQuery({
     queryKey: ["admin", "support"],
@@ -58,16 +84,6 @@ export default function Admin() {
     queryFn: adminListFeedback,
     refetchInterval: 30_000,
   });
-  const { data: surveys } = useQuery({
-    queryKey: ["admin", "surveys"],
-    queryFn: () => adminListSurveys(false),
-    refetchInterval: 60_000,
-  });
-
-  useEffect(() => {
-    if (config) setCfg(config);
-  }, [config]);
-
   // Scroll to a ticket when arriving via /admin#ticket-N from the
   // support notification email. Runs on mount and whenever the
   // URL fragment changes while the page is open.
@@ -90,23 +106,6 @@ export default function Admin() {
     window.addEventListener("hashchange", scrollToHash);
     return () => window.removeEventListener("hashchange", scrollToHash);
   }, [tickets]);
-
-  const updateMut = useMutation({
-    mutationFn: (patch: Partial<GlobalConfig>) => adminUpdateConfig(patch),
-    onSuccess: () => {
-      setOk("Configuration saved.");
-      setErr("");
-      qc.invalidateQueries({ queryKey: ["admin", "config"] });
-      toast.success("Configuration saved.");
-      setTimeout(() => setOk(""), 4000);
-    },
-    onError: (e) => {
-      const m = extractError(e);
-      setErr(m);
-      setOk("");
-      toast.error(m);
-    },
-  });
 
   const ticketMut = useMutation({
     mutationFn: ({
@@ -133,171 +132,116 @@ export default function Admin() {
     onError: (e) => toast.error(extractError(e)),
   });
 
-  if (!cfg) {
-    return <p className="text-slate-400 text-center py-20">Loading...</p>;
-  }
-
-  function num(k: keyof GlobalConfig) {
-    return (
-      <input
-        type="number"
-        value={cfg![k] as number}
-        onChange={(e) =>
-          setCfg({ ...cfg!, [k]: parseInt(e.target.value) || 0 })
-        }
-        className="input"
-      />
-    );
-  }
-
-  function bool(k: keyof GlobalConfig) {
-    return (
-      <input
-        type="checkbox"
-        checked={cfg![k] as boolean}
-        onChange={(e) => setCfg({ ...cfg!, [k]: e.target.checked })}
-        className="w-4 h-4 accent-sky-500"
-      />
-    );
-  }
-
   return (
     <div className="space-y-6">
       <h1 className="text-2xl font-bold text-white">Admin console</h1>
 
-      {err && (
-        <div className="bg-red-950 border border-red-800 text-red-200 text-sm rounded-md p-3">
-          {err}
-        </div>
-      )}
-      {ok && (
-        <div className="bg-green-950 border border-green-800 text-green-200 text-sm rounded-md p-3">
-          {ok}
-        </div>
-      )}
-
       {/* Worker pool */}
       <div className="card">
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="text-lg font-semibold text-white">Worker pool</h2>
-          <span className="text-xs text-slate-500">
-            {queue ? `${queue.workers_alive} workers alive` : "-"}
+        <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
+          <div>
+            <h2 className="text-lg font-semibold text-white">Worker pool</h2>
+            <p className="mt-1 text-xs text-slate-400">
+              Each queue has its own workers. The application starts and stops
+              worker processes automatically to match the counts you set.
+            </p>
+          </div>
+          <span className="rounded bg-sky-500/15 px-2 py-1 text-xs text-sky-300">
+            {queue ? `${queue.workers_alive ?? 0} worker processes running` : "Loading..."}
           </span>
         </div>
 
-        <div className="grid md:grid-cols-3 gap-4 mb-5 text-sm">
-          <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-4">
-            <p className="text-xs uppercase tracking-wide text-slate-500 mb-1">
-              Configured
-            </p>
-            <p className="text-2xl font-bold text-white">
-              {cfg.worker_concurrency}
-            </p>
-          </div>
-          <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-4">
-            <p className="text-xs uppercase tracking-wide text-slate-500 mb-1">
-              Alive
-            </p>
-            <p className="text-2xl font-bold text-sky-400">
-              {queue?.workers_alive ?? "?"}
-            </p>
-          </div>
-          <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-4">
-            <p className="text-xs uppercase tracking-wide text-slate-500 mb-1">
-              Queue depth
-            </p>
-            <p className="text-2xl font-bold text-white">
-              {queue?.queue_length ?? "?"}
-            </p>
-          </div>
-        </div>
-
-        <div>
-          <label className="label">Concurrent scans</label>
-          <input
-            type="number"
-            min={1}
-            max={16}
-            value={cfg.worker_concurrency}
-            onChange={(e) =>
-              setCfg({
-                ...cfg,
-                worker_concurrency: Math.max(
-                  1,
-                  Math.min(16, parseInt(e.target.value) || 1),
-                ),
-              })
-            }
-            className="input max-w-xs"
+        <div className="grid gap-4 md:grid-cols-3 text-sm">
+          <Stat
+            label="Startup default per queue"
+            value={queue?.worker_concurrency ?? "-"}
+            hint="From SCANNER_WORKER_CONCURRENCY. Applied to each queue on restart."
           />
-          <p className="text-xs text-slate-500 mt-2 leading-relaxed">
-            How many scans the platform runs in parallel. The
-            supervisor spawns this many worker processes and adjusts
-            them within ~15 seconds — no container restart needed.
-            <br />
-            <span className="text-slate-400">Sizing:</span> 2 GB RAM
-            and 1 vCPU per slot. A 4 vCPU / 8 GB VPS supports 2.
-            A 6 vCPU / 16 GB VPS supports 3–4.
-          </p>
+          <Stat
+            label="Total desired workers"
+            value={Object.values(concurrencyBy).reduce((a, b) => a + Number(b || 0), 0)}
+            hint="Sum of all per-queue counts below."
+          />
+          <Stat
+            label="Pending jobs"
+            value={Object.values(queue?.queue_depth_by_queue || {}).reduce(
+              (a, b) => a + Number(b || 0), 0,
+            )}
+            hint="Scans waiting across all queues."
+          />
         </div>
 
-        <button
-          onClick={() =>
-            updateMut.mutate({
-              worker_concurrency: cfg.worker_concurrency,
-            })
-          }
-          disabled={updateMut.isPending}
-          className="btn-primary mt-5"
-        >
-          {updateMut.isPending ? "Applying..." : "Apply worker pool size"}
-        </button>
-      </div>
-
-      {/* Global trial configuration */}
-      <div className="card">
-        <h2 className="text-lg font-semibold text-white mb-4">
-          Global trial configuration
-        </h2>
-        <p className="text-xs text-slate-500 mb-4">
-          Applied to all new signups. Existing trials keep their original snapshot.
-        </p>
-
-        <div className="grid md:grid-cols-3 gap-4">
-          <Field label="Trial duration (days)">{num("trial_duration_days")}</Field>
-          <Field label="Max SAST scans">{num("max_sast_scans")}</Field>
-          <Field label="Max DAST scans">{num("max_dast_scans")}</Field>
-          <Field label="Max combined scans">{num("max_combined_scans")}</Field>
-          <Field label="Max upload size (MB)">{num("max_source_upload_mb")}</Field>
-          <Field label="Max crawl pages">{num("max_dast_crawl_pages")}</Field>
-          <Field label="Max DAST targets">{num("max_dast_targets_per_scan")}</Field>
-          <Field label="SAST timeout (min)">{num("max_scan_duration_min_sast")}</Field>
-          <Field label="DAST timeout (min)">{num("max_scan_duration_min_dast")}</Field>
-          <Field label="Data retention (days)">{num("data_retention_days_after_expiry")}</Field>
+        <div className="mt-5 overflow-x-auto">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Queue</th>
+                <th>Handles</th>
+                <th>Pending</th>
+                <th>Desired workers (1-16)</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {Object.entries(concurrencyBy).map(([q, n]) => (
+                <tr key={q}>
+                  <td className="font-mono text-xs text-white">{q}</td>
+                  <td className="text-xs text-slate-400">
+                    {QUEUE_INFO[q] || "Custom queue"}
+                  </td>
+                  <td className="text-xs text-slate-300">
+                    {queue?.queue_depth_by_queue?.[q] ?? 0}
+                  </td>
+                  <td>
+                    {ADMIN_EDITION === "Enterprise" ? (
+                      <input
+                        type="number"
+                        min={1}
+                        max={16}
+                        value={n}
+                        onChange={(e) =>
+                          setConcurrencyBy((prev) => ({
+                            ...prev, [q]: Number(e.target.value),
+                          }))
+                        }
+                        className="input max-w-[5rem]"
+                      />
+                    ) : (
+                      <span className="text-sm font-semibold text-white">{n}</span>
+                    )}
+                  </td>
+                  <td>
+                    {ADMIN_EDITION === "Enterprise" ? (
+                      <button
+                        type="button"
+                        className="btn-primary text-xs"
+                        disabled={concurrencyMutation.isPending}
+                        onClick={() => concurrencyMutation.mutate({ q, n })}
+                      >
+                        Apply
+                      </button>
+                    ) : (
+                      <span className="text-[11px] text-slate-500">Locked</span>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
 
-        <div className="grid md:grid-cols-3 gap-4 mt-4">
-          <div>
-            <label className="label">LLM enrichment</label>
-            {bool("enable_llm_enrichment")}
-          </div>
-          <div>
-            <label className="label">Correlation</label>
-            {bool("enable_correlation")}
-          </div>
-          <div>
-            <label className="label">PDF reports</label>
-            {bool("enable_pdf_reports")}
-          </div>
+        <div className="mt-4 rounded-lg border border-sky-900/60 bg-sky-950/30 p-3 text-xs leading-relaxed text-slate-300">
+          {ADMIN_EDITION !== "Enterprise" && (
+            <span className="mb-2 block rounded bg-slate-800/70 px-2 py-1 text-[11px] text-slate-300">
+              This edition ships with the default pool (1 worker per queue = 8 workers). Changing it requires Enterprise.
+            </span>
+          )}
+          <b>How to read this:</b> setting every queue to <b>1</b> means one
+          worker per queue — with eight queues that is eight worker processes,
+          not one. Total parallel scans = sum of the desired counts. Changes
+          apply within about 15 seconds without a container restart. Use the
+          startup default only as a starting point; change live values here.
         </div>
-
-        <button
-          onClick={() => updateMut.mutate(cfg)}
-          disabled={updateMut.isPending}
-          className="btn-primary mt-6"
-        >
-          {updateMut.isPending ? "Saving..." : "Save configuration"}
-        </button>
       </div>
 
       {/* All scans (cross-tenant) */}
@@ -434,163 +378,6 @@ export default function Admin() {
         )}
       </div>
 
-      {/* Trial surveys */}
-      <div className="card">
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="text-lg font-semibold text-white">
-            Trial surveys
-          </h2>
-          <span className="text-xs text-slate-500">
-            {surveys
-              ? `${surveys.items.filter((s) => s.submitted_at).length} submitted / ${surveys.items.length} sent`
-              : "-"}
-          </span>
-        </div>
-
-        {!surveys || surveys.items.length === 0 ? (
-          <p className="text-slate-400 text-sm py-4 text-center">
-            No surveys sent yet.
-          </p>
-        ) : (
-          <div className="space-y-3">
-            {surveys.items.map((s) => (
-              <div
-                key={s.id}
-                className="rounded-lg border border-slate-800 bg-slate-950/60 p-4"
-              >
-                <div className="flex items-center justify-between mb-2">
-                  <div className="flex items-center gap-2">
-                    {s.submitted_at ? (
-                      [1, 2, 3, 4, 5].map((n) => (
-                        <span
-                          key={n}
-                          className={
-                            s.rating && n <= s.rating
-                              ? "text-yellow-400"
-                              : "text-slate-700"
-                          }
-                        >
-                          ★
-                        </span>
-                      ))
-                    ) : (
-                      <span className="text-xs text-slate-500 italic">
-                        Email sent, no response yet
-                      </span>
-                    )}
-                    {s.nps != null && (
-                      <span className="text-xs text-slate-400 ml-2">
-                        NPS {s.nps}/10
-                      </span>
-                    )}
-                  </div>
-                  <span className="text-xs text-slate-500">
-                    {s.user_email} · {fmtDate(s.created_at)}
-                  </span>
-                </div>
-                {s.reason && (
-                  <p className="text-xs text-sky-400 mb-1">
-                    {s.reason}
-                  </p>
-                )}
-                {s.comment && (
-                  <p className="text-xs text-slate-300 whitespace-pre-wrap">
-                    {s.comment}
-                  </p>
-                )}
-                {s.would_recommend && (
-                  <p className="text-[10px] text-green-400 mt-2">
-                    Would recommend
-                  </p>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {/* Support tickets */}
-      <div className="card">
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="text-lg font-semibold text-white">
-            Support tickets
-          </h2>
-          <span className="text-xs text-slate-500">
-            {tickets?.total ?? 0} total
-          </span>
-        </div>
-
-        {!tickets || tickets.items.length === 0 ? (
-          <p className="text-slate-400 text-sm py-4 text-center">
-            No tickets yet.
-          </p>
-        ) : (
-          <div className="space-y-3">
-            {tickets.items.map((t) => (
-              <TicketCard
-                key={t.id}
-                ticket={t}
-                onPatch={(patch) =>
-                  ticketMut.mutate({ id: t.id, patch })
-                }
-                onReply={(message) =>
-                  replyMut.mutate({ id: t.id, message })
-                }
-                replyPending={replyMut.isPending}
-              />
-            ))}
-          </div>
-        )}
-      </div>
-
-      {/* Trials */}
-      <div className="card">
-        <h2 className="text-lg font-semibold text-white mb-4">
-          Trials ({trials?.total ?? 0})
-        </h2>
-        {!trials || trials.items.length === 0 ? (
-          <p className="text-slate-400 text-sm py-4 text-center">
-            No trials yet.
-          </p>
-        ) : (
-          <table className="table">
-            <thead>
-              <tr>
-                <th>Email</th>
-                <th>Company</th>
-                <th>Status</th>
-                <th>SAST</th>
-                <th>DAST</th>
-                <th>Expires</th>
-                <th>Created</th>
-              </tr>
-            </thead>
-            <tbody>
-              {trials.items.map((t) => (
-                <tr key={t.id}>
-                  <td className="text-xs">{t.user.email}</td>
-                  <td className="text-xs text-slate-400">
-                    {t.user.company || "-"}
-                  </td>
-                  <td className="text-xs uppercase">{t.status}</td>
-                  <td className="text-xs">
-                    {t.sast_scans_used} / {t.max_sast_scans}
-                  </td>
-                  <td className="text-xs">
-                    {t.dast_scans_used} / {t.max_dast_scans}
-                  </td>
-                  <td className="text-xs text-slate-400">
-                    {fmtDate(t.expires_at)}
-                  </td>
-                  <td className="text-xs text-slate-400">
-                    {fmtDate(t.started_at)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </div>
     </div>
   );
 }
@@ -738,21 +525,6 @@ function TicketCard({
             ).toLocaleString()}`
           : ""}
       </p>
-    </div>
-  );
-}
-
-function Field({
-  label,
-  children,
-}: {
-  label: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div>
-      <label className="label">{label}</label>
-      {children}
     </div>
   );
 }

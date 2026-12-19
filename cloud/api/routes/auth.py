@@ -33,7 +33,6 @@ from cloud.schemas.mfa import (
     MFAStatusOut,
     MFAVerifyIn,
 )
-from cloud.schemas.trial import TrialOut
 from cloud.schemas.user import UserOut
 from cloud.services import auth_service, mfa_service, rate_limit_service
 from cloud.services.auth_service import AuthError
@@ -42,10 +41,6 @@ from cloud.services.disposable_emails import is_disposable
 from cloud.services.email_service import (
     send_password_reset_email,
     send_verification_email,
-)
-from cloud.services.trial_service import (
-    create_trial_for_user,
-    get_or_create_global_config,
 )
 from cloud.settings import get_settings
 from cloud.utils.security import (
@@ -125,9 +120,6 @@ async def signup(
             status_code=status.HTTP_400_BAD_REQUEST, detail=str(e),
         )
 
-    cfg = await get_or_create_global_config(db)
-    trial = await create_trial_for_user(db, user, cfg)
-
     await send_verification_email(user.email, user.email_verify_token or "")
 
     await log_action(
@@ -144,10 +136,7 @@ async def signup(
     token = create_access_token(str(user.id))
     _set_auth_cookie(response, token)
 
-    return SignupOut(
-        user=UserOut.model_validate(user),
-        trial=TrialOut.model_validate(trial),
-    )
+    return SignupOut(user=UserOut.model_validate(user))
 
 
 @router.post("/login", response_model=LoginOut)
@@ -203,11 +192,6 @@ async def login(
             mfa_token=create_mfa_token(str(user.id)),
         )
 
-    trial = user.trial
-    if trial is None:
-        cfg = await get_or_create_global_config(db)
-        trial = await create_trial_for_user(db, user, cfg)
-
     await log_action(
         db,
         actor_user_id=user.id,
@@ -224,7 +208,6 @@ async def login(
     return LoginOut(
         mfa_required=False,
         user=UserOut.model_validate(user),
-        trial=TrialOut.model_validate(trial),
     )
 
 
@@ -250,16 +233,7 @@ async def logout(
 
 @router.get("/me", response_model=MeOut)
 async def me(user: User = Depends(current_user)) -> MeOut:
-    trial = user.trial
-    if trial is None:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="User has no trial.",
-        )
-    return MeOut(
-        user=UserOut.model_validate(user),
-        trial=TrialOut.model_validate(trial),
-    )
+    return MeOut(user=UserOut.model_validate(user))
 
 
 @router.post("/verify-email", response_model=MessageOut)
@@ -639,11 +613,6 @@ async def mfa_verify(
             detail="Invalid code.",
         )
 
-    trial = user.trial
-    if trial is None:
-        cfg = await get_or_create_global_config(db)
-        trial = await create_trial_for_user(db, user, cfg)
-
     await log_action(
         db,
         actor_user_id=user.id,
@@ -661,7 +630,6 @@ async def mfa_verify(
     return LoginOut(
         mfa_required=False,
         user=UserOut.model_validate(user),
-        trial=TrialOut.model_validate(trial),
     )
 
 

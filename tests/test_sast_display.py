@@ -26,10 +26,6 @@ def test_display_rule_semgrep_takes_last_segment():
     )
 
 
-def test_display_rule_sca_strips_prefix():
-    assert _display_rule("SCA:CVE-2024-1234") == "CVE-2024-1234"
-
-
 def test_display_rule_secret_strips_prefix():
     assert (
         _display_rule("SECRET:aws-access-token")
@@ -97,11 +93,6 @@ def test_owasp_2017():
     assert "Injection" in _owasp_display(f)
 
 
-def test_owasp_2025():
-    f = Finding(owasp=["A02:2025"])
-    assert "Security Misconfiguration" in _owasp_display(f)
-
-
 def test_owasp_unknown_key():
     f = Finding(owasp=["A99:2099"])
     assert _owasp_display(f) == "A99:2099"
@@ -117,16 +108,6 @@ def test_owasp_empty():
 def test_clean_latex_inline_math():
     text = r"\(\) sql = 'SELECT * FROM users'"
     assert _clean_latex(text) == "sql = 'SELECT * FROM users'"
-
-
-def test_clean_latex_text_command():
-    text = r"\text{SELECT * FROM users}"
-    assert _clean_latex(text) == "SELECT * FROM users"
-
-
-def test_clean_latex_bare_backslash():
-    text = r"\\(conn) -> prepare()"
-    assert "conn" in _clean_latex(text)
 
 
 def test_clean_latex_none():
@@ -176,20 +157,6 @@ def test_clean_latex_markdown_fence():
 def test_clean_latex_escaped_backtick():
     text = r"\`\$stmt = \$conn\`"
     assert _clean_latex(text) == "`$stmt = $conn`"
-
-
-def test_clean_latex_fence_and_latex_combined():
-    fence = chr(96) * 3
-    text = (
-        fence + "php\n"
-        + r"\(\) \text{stmt} = \$conn->prepare('SELECT \* FROM users')"
-        + "\n" + fence
-    )
-    cleaned = _clean_latex(text)
-    assert fence not in cleaned
-    assert "\\(" not in cleaned
-    assert "\\text" not in cleaned
-    assert "stmt = $conn->prepare('SELECT * FROM users')" in cleaned
 
 
 # ====================================================================

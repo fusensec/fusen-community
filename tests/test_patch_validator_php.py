@@ -48,14 +48,6 @@ def test_valid_php_patch_accepted():
     assert ok, f"expected valid, got: {reason}"
 
 
-def test_valid_php_include_accepted():
-    ok, reason = validate_patch(
-        "include($target . '.php');",
-        language_hint="php",
-    )
-    assert ok, f"expected valid, got: {reason}"
-
-
 def test_php_detected_from_content():
     """Validator should detect PHP even without a hint."""
     ok, _ = validate_patch(

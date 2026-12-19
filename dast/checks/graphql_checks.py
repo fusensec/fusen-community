@@ -13,7 +13,7 @@ to the finding.
 CHANGED — WAF-aware payloads
 ----------------------------
 ``waf_name`` is now passed to ``build_payload_set`` so the
-vendored WAF-specific introspection payloads (if any are present
+WAF-specific introspection payloads (if any are present
 in the index) are included. The current index has no
 ``graphql_introspection`` WAF buckets, so this is a no-op today,
 but the wiring is in place so the check benefits automatically

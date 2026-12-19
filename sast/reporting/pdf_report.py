@@ -319,16 +319,37 @@ class KpiBox(Flowable):
         c.drawCentredString(self.width / 2, 8, self.label.upper())
 
 
+def _title_lines(title: str) -> list[str]:
+    words = (title or "").split()
+    if not words:
+        return ["Static Application", "Security Report"]
+    mid = (len(words) + 1) // 2
+    return [" ".join(words[:mid]), " ".join(words[mid:])]
+
+
+def _report_subtitle(title: str) -> str:
+    low = (title or "").lower()
+    if "image" in low:
+        return "Trivy vulnerability and secret analysis"
+    if "composition" in low:
+        return "Dependency vulnerability analysis"
+    if "secret" in low:
+        return "Credential and secret detection"
+    return "Source code, dependencies, and secrets analysis"
+
+
 class CoverPage(Flowable):
     def __init__(
         self, summary, target_short, counts,
-        company="",
+        company="", title_lines=None, subtitle="",
     ):
         super().__init__()
         self.summary = summary
         self.target_short = target_short
         self.counts = counts or {}
         self.company = company or ""
+        self.title_lines = title_lines or ["Static Application", "Security Report"]
+        self.subtitle = subtitle or "Source code, dependencies, and secrets analysis"
 
     def wrap(self, aw, ah):
         return aw, ah
@@ -369,8 +390,8 @@ class CoverPage(Flowable):
 
         c.setFillColor(colors.white)
         c.setFont("Helvetica-Bold", 38)
-        c.drawString(MARGIN, PAGE_H - 185, "Static Application")
-        c.drawString(MARGIN, PAGE_H - 228, "Security Report")
+        for i, line in enumerate(self.title_lines[:2]):
+            c.drawString(MARGIN, PAGE_H - 185 - (i * 43), line)
 
         c.setFillColor(ACCENT)
         c.rect(MARGIN, PAGE_H - 246, 170, 3, stroke=0, fill=1)
@@ -379,7 +400,7 @@ class CoverPage(Flowable):
         c.setFont("Helvetica", 13)
         c.drawString(
             MARGIN, PAGE_H - 268,
-            "Source code, dependencies, and secrets analysis",
+            self.subtitle,
         )
 
         rows = [
@@ -480,10 +501,11 @@ class CoverPage(Flowable):
 
 
 class NumberedCanvas(pdfcanvas.Canvas):
-    def __init__(self, *args, target: str = "", **kwargs):
+    def __init__(self, *args, target: str = "", title: str = "", **kwargs):
         super().__init__(*args, **kwargs)
         self._saved = []
         self._target = target
+        self._title = title
 
     def showPage(self):
         self._saved.append(dict(self.__dict__))
@@ -513,7 +535,7 @@ class NumberedCanvas(pdfcanvas.Canvas):
         self.setFont("Helvetica-Bold", 9)
         self.drawString(
             MARGIN + 8, band_y + 7,
-            "Static Application Security Testing Report",
+            self._title or "Static Application Security Testing Report",
         )
         short = self._target
         if len(short) > 55:
@@ -616,7 +638,7 @@ class SastReportGenerator:
         doc.build(
             story,
             canvasmaker=lambda *a, **kw: NumberedCanvas(
-                *a, target=self._target_short, **kw,
+                *a, target=self._target_short, title=self.title, **kw,
             ),
         )
         return output_path
@@ -648,6 +670,8 @@ class SastReportGenerator:
             CoverPage(
                 self.summary, self._target_short, counts,
                 company=self.company,
+                title_lines=_title_lines(self.title),
+                subtitle=_report_subtitle(self.title),
             ),
             PageBreak(),
         ]
@@ -724,16 +748,26 @@ class SastReportGenerator:
             self.summary, "filtered_findings_count", 0,
         ) or 0)
 
-        para = (
-            f"A security assessment was performed against "
-            f"<b>{html_mod.escape(self.summary.target)}</b> on "
-            f"{html_mod.escape(self.summary.scan_date)}. The "
-            f"pipeline combines static source-code analysis, "
-            f"dependency and secret detection, and AI-assisted "
-            f"triage. The scanners produced {raw} raw finding(s), "
-            f"of which {confirmed} were confirmed as true "
-            f"positives."
-        )
+        if (getattr(self.summary, "scan_type", "") or "").lower() == "image":
+            para = (
+                f"A container image security assessment was performed "
+                f"against <b>{html_mod.escape(self.summary.target)}</b> on "
+                f"{html_mod.escape(self.summary.scan_date)} using Trivy "
+                f"(vulnerabilities and embedded secrets). The scan produced "
+                f"{raw} raw finding(s), of which {confirmed} were "
+                f"confirmed as true positives."
+            )
+        else:
+            para = (
+                f"A security assessment was performed against "
+                f"<b>{html_mod.escape(self.summary.target)}</b> on "
+                f"{html_mod.escape(self.summary.scan_date)}. The "
+                f"pipeline combines static source-code analysis, "
+                f"dependency and secret detection, and AI-assisted "
+                f"triage. The scanners produced {raw} raw finding(s), "
+                f"of which {confirmed} were confirmed as true "
+                f"positives."
+            )
         if filtered:
             para += (
                 f" An additional {filtered} finding(s) were "

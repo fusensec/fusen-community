@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "Fusen Login Recorder",
+  "version": "0.1.0",
+  "description": "Record DAST login steps for Fusen scans.",
+  "permissions": ["storage", "activeTab", "scripting", "clipboardWrite"],
+  "host_permissions": ["<all_urls>"],
+  "action": { "default_popup": "popup.html" },
+  "content_scripts": [{
+    "matches": ["<all_urls>"],
+    "js": ["content.js"],
+    "run_at": "document_idle",
+    "all_frames": true
+  }]
+}

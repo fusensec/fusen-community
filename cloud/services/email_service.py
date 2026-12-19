@@ -56,6 +56,16 @@ def _send_sync(
     if body_html:
         msg.add_alternative(body_html, subtype="html")
 
+    if settings.smtp_port == 465:
+        # Implicit TLS (SMTPS). Stalwart and most relays listen on 465.
+        with smtplib.SMTP_SSL(
+            settings.smtp_host, settings.smtp_port, timeout=20,
+        ) as smtp:
+            if settings.smtp_user:
+                smtp.login(settings.smtp_user, settings.smtp_password)
+            smtp.send_message(msg)
+        return
+
     with smtplib.SMTP(
         settings.smtp_host, settings.smtp_port, timeout=20,
     ) as smtp:

@@ -76,7 +76,7 @@ def test_evidence_excerpt_is_long_enough_for_markers(monkeypatch):
 
         async def run(self, page, context, url, target_host):
             return [Finding(
-                rule_id="DAST:LLM01-PROMPT-INJECTION",
+                rule_id="DAST:HEADER",
                 severity="HIGH", url=url, evidence=evidence,
                 evidence_type="visual",
             )]
@@ -129,7 +129,7 @@ def test_flag_off_disables_capture():
 
 
 def test_static_finding_gets_no_poc(monkeypatch):
-    """Header/PQC findings must not carry a misleading screenshot."""
+    """Header findings must not carry a misleading screenshot."""
     from dast.checks.base_check import BaseCheck
     from core.models import Finding
     import dast.browser.poc_capture as pc
@@ -147,7 +147,7 @@ def test_static_finding_gets_no_poc(monkeypatch):
 
         async def run(self, page, context, url, target_host):
             return [Finding(
-                rule_id="DAST:PQC-TLS-KEX", severity="INFO", url=url,
+                rule_id="DAST:HEADER", severity="INFO", url=url,
                 evidence="cipher: AES_256_GCM", evidence_type="static",
             )]
 

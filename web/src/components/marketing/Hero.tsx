@@ -17,11 +17,6 @@ export default function Hero() {
 
       <div className="relative max-w-6xl mx-auto px-6 pt-20 pb-28 grid lg:grid-cols-2 gap-16 items-center">
         <div>
-          <div className="inline-flex items-center gap-2 rounded-full border border-sky-500/30 bg-sky-500/10 px-3 py-1 text-xs font-medium text-sky-300 mb-6">
-            <span className="w-1.5 h-1.5 rounded-full bg-sky-400 animate-pulse" />
-            New — OWASP LLM Top 10 + post-quantum TLS inventory
-          </div>
-
           <h1 className="text-5xl md:text-6xl font-bold tracking-tight text-white leading-[1.05] mb-6">
             Findings you can{" "}
             <span className="bg-gradient-to-r from-sky-400 to-cyan-300 bg-clip-text text-transparent">
@@ -40,7 +35,7 @@ export default function Hero() {
               to="/signup"
               className="group inline-flex items-center justify-center gap-2 px-6 py-3 rounded-lg bg-gradient-to-b from-sky-400 to-sky-600 text-white font-medium shadow-lg shadow-sky-500/25 hover:from-sky-300 hover:to-sky-500 transition-all"
             >
-              Start free trial
+              Start scanning
               <IconArrow className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
             </Link>
             <a

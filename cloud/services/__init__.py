@@ -1,1 +1,1 @@
-"""Business services for auth, trial, admin, and platform glue."""
+"""Business services for auth, admin, and platform glue."""

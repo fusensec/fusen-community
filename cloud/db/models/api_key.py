@@ -2,7 +2,7 @@
 
 Long-lived bearer tokens for CI/CD and IDE integrations. Each key
 is scoped (``read`` / ``scan`` / ``admin``) and tied to a user, so
-quota accounting (``trial.sast_scans_used`` etc.) works unchanged.
+scan attribution works unchanged.
 
 The plaintext is shown exactly once at creation. Only the SHA-256
 hash and the last four characters are stored. The hash is fast

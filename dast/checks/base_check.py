@@ -54,14 +54,14 @@ class BaseCheck(ABC):
             for finding in findings:
                 if finding is None or finding.poc_screenshot:
                     continue
-                # Only visual/OOB findings benefit from a screenshot. For
-                # STATIC findings (headers, cookies, CSRF, PQC inventory)
+                # Only visual findings benefit from a screenshot. For
+                # STATIC findings (headers, cookies, CSRF)
                 # the page state is irrelevant — often a WAF 403 — so a
                 # PoC would be misleading rather than supportive.
                 etype = str(
                     getattr(finding, "evidence_type", "") or "",
                 ).lower()
-                if etype not in ("visual", "oob"):
+                if etype != "visual":
                     continue
                 # Long enough to keep the decisive part of a finding's
                 # evidence (e.g. an echoed marker or leaked prompt text)

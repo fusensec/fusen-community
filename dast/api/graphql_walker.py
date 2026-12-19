@@ -14,16 +14,6 @@ Falls back to `{ __typename }` when a return type's fields cannot
 be fetched — always a valid selection, though it returns less
 information for IDOR comparison.
 
-OOB dispatch
-------------
-When ``config.oob.enabled`` is True, every string argument also
-produces a blind SSRF / blind SQLi / Log4Shell payload. The OOB
-payload is registered with the correlator before sending, and the
-resulting finding is ``pending`` until the scanner's OOB poller
-resolves it.
-
-With ``oob.enabled: False`` the walker behaves identically to the
-pre-OOB version.
 """
 from __future__ import annotations
 
@@ -42,7 +32,6 @@ from dast.injectors.confirmer import ConfirmationResult, FindingConfirmer
 from dast.injectors.field_classifier import FieldSignal, classify_field
 from dast.injectors.payloads import build_payload_set
 from dast.injectors.vuln_types import get as get_vuln_type
-from dast.oob.payloads import all_payloads_for_class, supports_oob
 
 from ..injectors.waf_context import detected_waf
 
@@ -94,18 +83,6 @@ _MAX_SELECTION_DEPTH = 2
 _SCALAR_KINDS = {"SCALAR", "ENUM"}
 _SKIP_SELECT_FIELDS = {"__typename"}
 
-# OOB classes that are applicable to a GraphQL string argument.
-# GraphQL arguments are always scalars (String, Int, ID, ...),
-# never a raw body the way REST JSON fields can be, so XXE (needs
-# XML) and mass assignment (needs a body schema) are excluded.
-_OOB_CLASSES_FOR_GRAPHQL = frozenset({
-    "blind_ssrf",
-    "blind_sqli",
-    "blind_rce",
-    "log4shell",
-})
-
-
 def _fallback_candidates(schema_type: str) -> list[FieldSignal]:
     t = (schema_type or "string").lower()
     if t in ("id", "int", "integer", "number"):
@@ -119,19 +96,6 @@ def _fallback_candidates(schema_type: str) -> list[FieldSignal]:
     return []
 
 
-def _extract_oob_domain(correlator) -> str:
-    if correlator is None:
-        return ""
-    try:
-        host = correlator.client.oob_host("PLACEHOLDER")
-        parts = host.split(".")
-        if len(parts) >= 2:
-            return ".".join(parts[1:])
-    except Exception:
-        pass
-    return ""
-
-
 class GraphQLWalker:
     """Enumerate a GraphQL schema and inject payloads."""
 
@@ -140,21 +104,12 @@ class GraphQLWalker:
         endpoint,
         config,
         confirmer,
-        oob_correlator=None,
     ):
         self.endpoint = endpoint
         self.config = config
         self.confirmer = confirmer
-        self.oob_correlator = oob_correlator
         self._fields_by_type: dict[str, list[tuple[str, str, str]]] = {}
 
-    def _oob_enabled(self) -> bool:
-        if self.oob_correlator is None:
-            return False
-        oob_cfg = getattr(self.config, "oob", None)
-        return oob_cfg is not None and bool(oob_cfg.enabled)
-
-    # ----------------------------------------------------------------
     async def run(self, context: BrowserContext) -> list[Finding]:
         findings: list[Finding] = []
 
@@ -296,13 +251,6 @@ class GraphQLWalker:
                 )
                 if idor is not None:
                     out.append(idor)
-                # Continue to OOB for ID arguments — a blind SQLi in
-                # an ID field is common (the ORM concatenates it).
-                if self._oob_enabled():
-                    out.extend(await self._test_arg_oob(
-                        context, name, args, arg_name, arg_type,
-                        return_type, base_text, base_elapsed,
-                    ))
                 continue
 
             if arg_type != "String":
@@ -322,10 +270,7 @@ class GraphQLWalker:
                     waf_name=detected_waf(self.config),
                 )
                 # Respect the scanner-wide payload cap, matching
-                # the DOM injector and the other API walkers. The
-                # ordering from build_payload_set already puts
-                # WAF-specific vendored payloads first, so a small
-                # cap still favors them.
+                # the DOM injector and the other API walkers.
                 cap = int(getattr(
                     self.config, "max_payloads_per_input",
                     _MAX_PAYLOADS_PER_ARG,
@@ -350,101 +295,6 @@ class GraphQLWalker:
                             name, arg_name, vtype, payload, result,
                         ))
                         break
-
-            if self._oob_enabled():
-                out.extend(await self._test_arg_oob(
-                    context, name, args, arg_name, arg_type,
-                    return_type, base_text, base_elapsed,
-                ))
-
-        return out
-
-    # ----------------------------------------------------------------
-    async def _test_arg_oob(
-        self, context, op_name, args, arg_name, arg_type,
-        return_type, base_text, base_elapsed,
-    ) -> list[Finding]:
-        """Emit OOB payloads for a GraphQL argument.
-
-        Only string and ID arguments are eligible. Int arguments
-        cannot hold a URL, a JNDI lookup, or a shell injection.
-        """
-        if arg_type not in ("String", "ID"):
-            return []
-        oob_domain = _extract_oob_domain(self.oob_correlator)
-        if not oob_domain:
-            return []
-
-        scan_id = getattr(self.config, "_scan_id", "") or "unknown"
-        out: list[Finding] = []
-
-        # Pick OOB classes based on the argument name. The
-        # classifier already ran for the in-band path; reuse it,
-        # but only keep OOB-capable classes.
-        candidates = classify_field(arg_name, "text") or []
-        oob_classes = [
-            c.vuln_type for c in candidates
-            if c.vuln_type in _OOB_CLASSES_FOR_GRAPHQL
-        ]
-        if not oob_classes:
-            oob_classes = ["blind_ssrf", "blind_sqli"]
-
-        for vtype in oob_classes:
-            if not supports_oob(vtype):
-                continue
-            vt = get_vuln_type(vtype)
-
-            finding = Finding(
-                source=FindingSource.DAST.value,
-                rule_id=f"DAST:GRAPHQL:{vtype.upper()}-CONFIRMED",
-                category=vt.label,
-                url=self.endpoint,
-                field_name=arg_name,
-                severity=vt.default_severity,
-                confidence="LOW",
-                confidence_score=0,
-                cwe=[vt.cwe],
-                owasp=[vt.owasp],
-                description=(
-                    f"OOB payload submitted to GraphQL "
-                    f"{op_name}({arg_name}: ...). Awaiting callback."
-                ),
-                evidence=(
-                    f"GraphQL {op_name}({arg_name}) — "
-                    f"OOB class {vtype}"
-                ),
-                evidence_type=EvidenceType.OOB.value,
-                mitigation=vt.default_mitigation,
-                verdict="UNCERTAIN",
-                affected_urls=[self.endpoint],
-            )
-            correlation_id = self.oob_correlator.register_injection(
-                finding, scan_id, vuln_class=vtype,
-            )
-            payloads = all_payloads_for_class(
-                vtype, correlation_id, oob_domain,
-            )
-            if not payloads:
-                continue
-            payload = payloads[0]
-
-            query = self._build_query(
-                op_name, args, {arg_name: payload}, return_type,
-            )
-            try:
-                await self._send_query(context, query)
-            except Exception:
-                continue
-
-            finding.payload = payload
-            finding.evidence = (
-                f"GraphQL {op_name}({arg_name}: {payload[:80]})"
-            )
-            out.append(finding)
-            logger.info(
-                "OOB: submitted %s to GraphQL %s(%s)",
-                vtype, op_name, arg_name,
-            )
 
         return out
 

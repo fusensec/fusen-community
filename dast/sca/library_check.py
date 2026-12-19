@@ -319,6 +319,60 @@ class ClientLibraryCheck:
         return await self._resolve_and_build(candidates, url)
 
     # ----------------------------------------------------------------
+    @staticmethod
+    def candidates_from_wappalyzer(wappalyzer) -> Dict[Tuple[str, str], str]:
+        """(name, version) candidates from Wappalyzer fingerprinting.
+
+        Tech-stack detection already identifies libraries (and often
+        their versions) on the landing page, but that data used to be
+        display-only: it never reached this SCA cascade. When the
+        crawler then yielded zero pages (WAF block / error page /
+        off-scope redirect), the per-page library check never ran at
+        all and the report showed detected libraries with no
+        vulnerable-library findings. Feeding the fingerprinted
+        versions through the same cascade closes that gap.
+        """
+        aliases = {
+            "font awesome": "font-awesome",
+            "jquery ui": "jquery-ui",
+            "jquery migrate": "jquery-migrate",
+        }
+        candidates: Dict[Tuple[str, str], str] = {}
+        for raw_name, info in (wappalyzer or {}).items():
+            versions = (info or {}).get("versions") or []
+            if not versions:
+                continue
+            name = str(raw_name).strip().lower()
+            name = aliases.get(name, name.replace(" ", "-"))
+            version = str(versions[0]).strip().lstrip("v")
+            if name and len(version) >= 3:
+                candidates.setdefault((name, version), "")
+        return candidates
+
+    async def check_candidates(
+        self,
+        candidates: Dict[Tuple[str, str], str],
+        page_url: str,
+    ) -> List[Finding]:
+        """Resolve pre-discovered (library, version) pairs.
+
+        Used for landing-page / Wappalyzer candidates so library SCA
+        does not depend on the crawler yielding a page.
+        """
+        if not getattr(self.config, "client_library_enabled", True):
+            return []
+        cleaned = {
+            (str(name).strip().lower(), str(version).strip().lstrip("v")): (
+                url or page_url
+            )
+            for (name, version), url in (candidates or {}).items()
+            if name and len(str(version).strip()) >= 3
+        }
+        if not cleaned:
+            return []
+        return await self._resolve_and_build(cleaned, page_url)
+
+    # ----------------------------------------------------------------
     async def _extract_script_urls(
         self, page: Page, target_host: str,
     ) -> List[str]:

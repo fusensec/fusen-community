@@ -1,10 +1,10 @@
-"""Runtime configuration for the cloud trial platform."""
+"""Runtime configuration for the self-hosted Community service."""
 from __future__ import annotations
 
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -114,11 +114,20 @@ class Settings(BaseSettings):
     retention_enabled: bool = True
     retention_hour_utc: int = 3
 
+    # --- Worker pool / upload limits (env-owned) ---
+    worker_concurrency: int = 1        # SCANNER_WORKER_CONCURRENCY (1..16)
+    max_source_upload_mb: int = 0     # SCANNER_MAX_SOURCE_UPLOAD_MB; 0 = unlimited
+    max_dast_targets_per_scan: int = 1  # SCANNER_MAX_DAST_TARGETS_PER_SCAN
+    max_dast_crawl_pages: int = 50     # SCANNER_MAX_DAST_CRAWL_PAGES
+
     # --- Deployment mode / authenticated DAST ---
     # Community workers are ALWAYS unauthenticated. Self-hosted workers may
     # load the auth config at auth_config_path and run authenticated
     # DAST scans.
-    scanner_mode: str = "trial"            # trial | selfhosted
+    scanner_mode: str = Field(
+        default="community",
+        validation_alias="SCANNER_MODE",
+    )  # edition guard       # edition guard
     auth_config_path: str = ""             # SCANNER_AUTH_CONFIG_PATH
 
     # --- LLM: general switch ---
@@ -156,38 +165,6 @@ class Settings(BaseSettings):
     llm_timeout_ms: int = 120_000
     llm_max_retries: int = 3
 
-    # ================================================================
-    # OOB collaborator (out-of-band DAST testing)
-    # ================================================================
-    # When enabled, the DAST scanner can confirm blind vulnerabilities
-    # (blind XXE, blind SSRF, blind RCE, blind SQLi, Log4Shell) by
-    # observing an out-of-band callback from the target to a
-    # collaborator server.
-    #
-    # All fields default off / empty so a deployment that never sets
-    # them behaves exactly as it did before OOB support existed.
-    #
-    # SCANNER_OOB_STORE_PATH: relative paths inside the worker
-    # container resolve to /app/.dast_oob_cache, which is not on a
-    # mounted volume by default. If you enable OOB in the cloud
-    # worker, point this at a mounted volume (or switch the worker
-    # to MemoryOOBStore in dast/oob/store.py).
-    oob_enabled: bool = False
-    oob_server_url: str = ""
-    oob_auth_token: str = ""
-    oob_domain: str = ""
-    oob_poll_interval_seconds: int = 60
-    oob_poll_timeout_seconds: int = 1800
-    oob_store_path: str = "./.dast_oob_cache"
-    oob_classes: str = (
-        "log4shell,blind_xxe,blind_ssrf,blind_rce,blind_sqli"
-    )
-    exploit_db_enabled: bool = True
-    exploit_db_rate_limit: int = 50
-    exploit_db_timeout_seconds: int = 300
-    # Self-hosted Interactsh-compatible server for Nuclei OAST traffic.
-    nuclei_interactsh_server: str = ""
-    nuclei_interactsh_token: str = ""
     # --- DAST profile (selects the YAML preset loaded by the worker) ---
     dast_profile: str = "normal"   # quick | normal
     # --- Air-gap / runtime data settings ---
@@ -199,34 +176,31 @@ class Settings(BaseSettings):
     data_refresh_enabled: bool = True
     # UTC hour at which the daily data refresh runs.
     data_refresh_hour_utc: int = 4
-    # Refresh the vendored payload collections from upstream each cycle
-    # (git clone into staging + atomic swap), then rebuild the index.
-    refresh_vendor_payloads: bool = True
-    # --- Vendored payloads (Phase 6) ---
-    enable_vendored_payloads: bool = True
-    vendored_payloads_max_per_attack: int = 200
     # add more checks
-    #dast_severity_cap: str = "honest"     # was "trial"
+    #dast_severity_cap: str = "honest"
+    @model_validator(mode="after")
+    def _apply_llm_base_url_alias(self):
+        """Let SCANNER_LLM_BASE_URL also set the Ollama host.
+
+        The generic endpoint variable is the one most people set,
+        while the Ollama client reads ``ollama_host``. Treat the
+        generic value as an alias when the provider is ollama and
+        no explicit custom Ollama host was configured.
+        """
+        if (
+            self.llm_base_url
+            and self.llm_provider == "ollama"
+            and self.ollama_host == "http://localhost:11434"
+        ):
+            self.ollama_host = self.llm_base_url.rstrip("/")
+        return self
+
     @property
     def cors_origins_list(self) -> list[str]:
         return [
             origin.strip()
             for origin in self.cors_origins.split(",")
             if origin.strip()
-        ]
-
-    @property
-    def oob_classes_list(self) -> list[str]:
-        """Parse SCANNER_OOB_CLASSES into a list.
-
-        Matches the shape ``DastConfig.oob.classes`` expects (a list
-        of short class keys). Empty entries are dropped so a trailing
-        comma in the env var does not produce a phantom class.
-        """
-        return [
-            c.strip()
-            for c in (self.oob_classes or "").split(",")
-            if c.strip()
         ]
 
     @property

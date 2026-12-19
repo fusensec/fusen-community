@@ -68,7 +68,7 @@ _CANONICAL_WAF = {
 def normalize_waf_name(name: Optional[str]) -> str:
     if not name:
         return ""
-    # The vendored-payload index uses human-readable names such as
+    # Per-WAF payload buckets use human-readable names such as
     # "Cloudflare WAF" / "AWS WAF" while this table is hyphen-oriented.
     # Normalize both shapes so a detected WAF selects the same profile
     # in the loader and in the runtime tamper stack.

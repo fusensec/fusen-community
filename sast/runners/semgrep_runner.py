@@ -177,31 +177,32 @@ def _pro_binary_candidates() -> List[Path]:
     return out
 
 
+def _pro_binary_present() -> bool:
+    """True only if a real Pro binary exists on disk.
+
+    The sentinel is a *cache*, not proof of installation: older
+    code wrote it even when ``install-semgrep-pro`` failed, which
+    made Pro appear ready and produced ``semgrep scan --pro``
+    failures instead of a clean OSS fallback.
+    """
+    try:
+        return any(
+            p.exists() for p in _pro_binary_candidates()
+            if p
+        )
+    except OSError:
+        return False
+
+
 def _pro_installed() -> bool:
     global _PRO_INSTALLED_CACHE
     if _PRO_INSTALLED_CACHE is not None:
         return _PRO_INSTALLED_CACHE
 
-    marker = _pro_marker_path()
-    try:
-        if marker.exists():
-            _PRO_INSTALLED_CACHE = True
-            return True
-    except OSError:
-        pass
-
-    for p in _pro_binary_candidates():
-        try:
-            if p.exists():
-                logger.debug(
-                    "Semgrep Pro binary found at %s; writing "
-                    "sentinel so future runs skip the check.", p,
-                )
-                _write_pro_marker()
-                _PRO_INSTALLED_CACHE = True
-                return True
-        except OSError:
-            continue
+    if _pro_binary_present():
+        _write_pro_marker()
+        _PRO_INSTALLED_CACHE = True
+        return True
 
     _PRO_INSTALLED_CACHE = False
     return False
@@ -476,12 +477,24 @@ class SemgrepRunner(BaseRunner):
                 logger.warning(
                     "install-semgrep-pro failed: %s", e,
                 )
-            _write_pro_marker()
-            _PRO_INSTALLED_CACHE = None
+            # Cache the outcome so a missing token does not make
+            # every scan retry the install. A worker restart
+            # re-evaluates (e.g. after the user adds a token).
+            _PRO_INSTALLED_CACHE = None if _pro_binary_present() else False
         else:
             logger.debug(
                 "Semgrep Pro already installed; skipping install"
             )
+
+        # Verify the binary really exists before claiming Pro is
+        # usable. install-semgrep-pro can exit non-zero (no token,
+        # no network) while leaving no proprietary binary behind.
+        if not _pro_binary_present():
+            logger.warning(
+                "Semgrep Pro binary not available; Pro disabled"
+            )
+            return False
+        _write_pro_marker()
 
         # --- Login (opt-in) --------------------------------------
         if not self.require_pro_login:
@@ -547,6 +560,36 @@ class SemgrepRunner(BaseRunner):
             )
         except FileNotFoundError as e:
             raise RuntimeError(semgrep_install_help()) from e
+
+        # Pro can fail at run time even after init said it was
+        # ready (missing proprietary binary, login/token error,
+        # Pro-only rule unavailable). Honour fallback_to_oss by
+        # actually re-running the scan with the OSS engine once.
+        if (
+            self.pro_active
+            and self.fallback_to_oss
+            and result.returncode not in (0, 1)
+        ):
+            logger.warning(
+                "Semgrep Pro scan failed (exit %d); retrying with "
+                "the OSS engine (fallback_to_oss=true). stderr: %s",
+                result.returncode, (result.stderr or "")[:300],
+            )
+            self.pro_active = False
+            cmd = self._build_cmd(target)
+            logger.info("Running OSS fallback: %s", " ".join(cmd))
+            try:
+                result = subprocess.run(
+                    cmd, capture_output=True, text=True,
+                    encoding="utf-8", errors="replace",
+                    timeout=self.scan_timeout, shell=False,
+                )
+            except subprocess.TimeoutExpired:
+                raise RuntimeError(
+                    f"Semgrep timed out after {self.scan_timeout}s"
+                )
+            except FileNotFoundError as e:
+                raise RuntimeError(semgrep_install_help()) from e
 
         if result.returncode < 0:
             stderr = (result.stderr or "")[:2000]

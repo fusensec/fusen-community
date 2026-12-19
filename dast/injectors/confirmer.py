@@ -47,7 +47,7 @@ class ConfirmationResult:
     confirmed: bool
     evidence: str
     confidence: int
-    evidence_type: str   # "timing" | "visual" | "static" | "oob"
+    evidence_type: str   # "timing" | "visual" | "static"
     pending: bool = False
 
 
@@ -190,10 +190,6 @@ class FindingConfirmer:
             "mass_assignment": self._confirm_mass_assignment,
             "graphql_introspection": self._confirm_graphql_introspection,
             "log4shell": self._confirm_log4shell,
-            "blind_xxe": self._confirm_oob,
-            "blind_ssrf": self._confirm_oob,
-            "blind_rce": self._confirm_oob,
-            "blind_sqli": self._confirm_oob,
         }
 
     def is_confirmed_timing(
@@ -257,25 +253,9 @@ class FindingConfirmer:
             return fn(response, baseline, xss_triggered)
         if vuln_type == "ssti":
             return fn(payload, response, baseline)
-        if vuln_type.startswith("blind_"):
-            return fn(payload, response, baseline)
         # All other confirmers receive payload so they can apply the
         # reflection guard.
         return fn(payload, response, baseline)
-
-    def _confirm_oob(
-        self, payload: str, response: str, baseline: str,
-    ) -> ConfirmationResult:
-        return ConfirmationResult(
-            confirmed=False,
-            evidence=(
-                "Awaiting out-of-band callback. Payload was "
-                "submitted; no callback observed yet."
-            ),
-            confidence=0,
-            evidence_type="oob",
-            pending=True,
-        )
 
     def _confirm_sqli(
         self, payload, response, baseline, elapsed_ms, baseline_ms,

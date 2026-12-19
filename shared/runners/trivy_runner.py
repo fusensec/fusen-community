@@ -29,7 +29,7 @@ Enhancements (unchanged from prior version)
 -------------------------------------------
 * ``detection_priority`` — Trivy's ``--detection-priority`` flag
   (v0.55+). ``"precise"`` minimizes false positives; the default
-  in recent Trivy. ``"comprehensive"`` maximizes recall. Empty
+  in recent Trivy. ``"precise"`` is the default; empty
   string omits the flag entirely for compatibility with old builds.
 * ``config_file`` — path to an optional ``trivy.yaml`` for teams
   that need to override Trivy's DB mirrors or auth.
@@ -155,9 +155,9 @@ class TrivyRunner:
         airgap: bool = False,
     ) -> None:
         self.scan_mode = (scan_mode or "fs").strip().lower()
-        if self.scan_mode not in ("fs", "sbom"):
+        if self.scan_mode not in ("fs", "sbom", "image"):
             raise ValueError(
-                f"scan_mode must be 'fs' or 'sbom', got {scan_mode!r}"
+                f"scan_mode must be 'fs', 'sbom' or 'image', got {scan_mode!r}"
             )
 
         self.scanners = [
@@ -208,9 +208,11 @@ class TrivyRunner:
         if self.offline_scan or self.airgap:
             cmd.append("--offline-scan")
         if self.scan_mode == "fs":
-            # --skip-dirs is a filesystem flag; not applicable to sbom.
+            # --skip-dirs is a filesystem flag; not applicable to sbom/image.
             for d in self.skip_dirs:
                 cmd.extend(["--skip-dirs", d])
+        if self.scan_mode == "image" and str(target).lower().endswith(".tar"):
+            cmd.append("--input")
         cmd.append(target)
         return cmd
 
@@ -230,7 +232,7 @@ class TrivyRunner:
         top-level shape is identical between ``trivy fs`` and
         ``trivy sbom``.
         """
-        if not Path(target).exists():
+        if self.scan_mode != "image" and not Path(target).exists():
             raise FileNotFoundError(
                 f"Trivy target does not exist: {target}"
             )
@@ -308,6 +310,7 @@ class TrivyRunner:
         findings: List[Finding] = []
         findings.extend(self._parse_vulns(data))
         findings.extend(self._parse_secrets(data))
+        findings.extend(self._parse_licenses(data))
 
         dist: Dict[str, int] = {}
         for f in findings:
@@ -461,6 +464,35 @@ class TrivyRunner:
                     evidence_type=EvidenceType.STATIC.value,
                     code_snippet=snippet,
                     references=[str(r) for r in refs],
+                    reasoning="",
+                ))
+        return out
+
+
+    def _parse_licenses(self, data: Dict[str, Any]) -> List[Finding]:
+        out: List[Finding] = []
+        for result in data.get("Results", []) or []:
+            if str(result.get("Class", "")).lower() != "license":
+                continue
+            target_file = result.get("Target", "")
+            for lic in result.get("Licenses", []) or []:
+                name = lic.get("Name", "unknown")
+                category = str(lic.get("Category", "unknown")).lower()
+                severity = "HIGH" if category == "forbidden" else "MEDIUM"
+                snippet = f"License: {name}\nCategory: {category}\nFile: {target_file}"
+                out.append(Finding(
+                    source=FindingSource.SCA.value,
+                    rule_id=f"LICENSE:{name}",
+                    category="License",
+                    file_path=target_file,
+                    severity=severity,
+                    cwe=[],
+                    owasp=[],
+                    description=f"[LICENSE] {name} ({category}) in {target_file}",
+                    evidence=snippet,
+                    evidence_type=EvidenceType.STATIC.value,
+                    code_snippet=snippet,
+                    references=[],
                     reasoning="",
                 ))
         return out

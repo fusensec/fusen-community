@@ -36,11 +36,6 @@ DAST request rate
 ``requests_per_second`` and ``request_burst`` configure the shared
 token-bucket limiter that throttles every outbound request.
 
-OOB collaborator (out-of-band testing)
--------------------------------------
-``OobConfig`` describes the collaborator integration. Disabled by
-default. When ``enabled`` is False, the DAST scanner never imports
-``dast.oob`` and never makes outbound calls to a collaborator.
 """
 from __future__ import annotations
 
@@ -184,6 +179,9 @@ class SastConfig:
     gitleaks_skip_dirs: List[str] = field(default_factory=list)
     gitleaks_baseline_path: str = ""
 
+    # Community edition: SAST mode runs Semgrep only.
+    sast_only_semgrep: bool = True
+
     enable_bandit: bool = False
     enable_gosec: bool = False
     enable_brakeman: bool = False
@@ -266,24 +264,6 @@ class WafEvasionConfig:
     escalate_to_aggressive_at: int = 2
 
 
-@dataclass
-class OobConfig:
-    """Out-of-band collaborator integration."""
-    enabled: bool = False
-    server_url: str = ""
-    auth_token: str = ""
-    oob_domain: str = ""
-    poll_interval_seconds: int = 60
-    poll_timeout_seconds: int = 1800
-    store_path: str = "./.dast_oob_cache"
-    classes: List[str] = field(
-        default_factory=lambda: [
-            "log4shell", "blind_xxe", "blind_ssrf",
-            "blind_rce", "blind_sqli",
-        ]
-    )
-
-
 # ====================================================================
 # DAST
 # ====================================================================
@@ -314,6 +294,10 @@ class DastConfig:
     baseline_timeout: int = 12000
     spa_render_wait_ms: int = 800
     scan_max_duration_ms: int = 2_400_000
+
+    # Optional API fuzzing (off by default)
+    fuzz_enabled: bool = False
+    fuzz_max_requests: int = 200
 
     requests_per_second: float = 5.0
     request_burst: int = 10
@@ -352,6 +336,7 @@ class DastConfig:
     ollama_timeout_ms: int = 120_000
     ollama_max_retries: int = 3
     ollama_max_workers: int = 1
+    dast_llm_triage_budget_seconds: int = 180
 
     headless_mode: bool = True
     slow_mo: int = 50
@@ -389,30 +374,6 @@ class DastConfig:
         default_factory=WafEvasionConfig
     )
 
-    oob: OobConfig = field(default_factory=OobConfig)
-
-    # Retained for config compatibility; the Nuclei stage is Enterprise-only.
-    exploit_db_enabled: bool = False
-    exploit_db_rate_limit: int = 50
-    exploit_db_timeout_seconds: int = 300
-    exploit_db_severities: str = "critical,high,medium"
-    # Hard cap for the Nuclei request rate once a WAF is detected.
-    nuclei_waf_rate_cap: int = 50
-
-    # --- NEW: Nuclei plan options ---
-    # Run headless templates (cloud consoles, JS-rendered logins).
-    # Slower and heavier; off by default.
-    exploit_db_include_headless: bool = False
-    # Add `dast-*` subtags for classes our own DAST found nothing in.
-    exploit_db_dast_fallback: bool = True
-    # Include info/low severities when the plan contains
-    # exposure-class buckets.
-    exploit_db_include_info_for_cloud: bool = True
-    # Self-hosted Interactsh-compatible server for Nuclei OAST traffic.
-    # Empty = Nuclei's public oast.* servers. This must speak the
-    # Interactsh protocol, not the scanner's custom OOB /api/poll API.
-    nuclei_interactsh_server: str = ""
-    nuclei_interactsh_token: str = ""
     # Hidden-parameter discovery (bounded per-endpoint name guessing).
     # Phase 1 concurrency: max independent checks running at once.
     parallel_checks: int = 4
@@ -420,10 +381,6 @@ class DastConfig:
     # Opt-in hidden-path enumeration using the curated path list.
     hidden_path_enum: bool = False
     hidden_path_max: int = 100
-
-    # Retained for config compatibility; the third-party corpus is Enterprise-only.
-    enable_vendored_payloads: bool = False
-    vendored_payloads_max_per_attack: int = 200
 
     _scan_id: str = "unknown"
 
@@ -538,56 +495,6 @@ def _parse_language_packs(raw: Any) -> Optional[Dict[str, str]]:
     return out
 
 
-def _parse_oob(raw: Any) -> OobConfig:
-    if not isinstance(raw, dict):
-        return OobConfig()
-
-    enabled = bool(raw.get("enabled", False))
-    server_url = str(raw.get("server_url", "")).strip()
-    auth_token = _expand_env(raw.get("auth_token", "")).strip()
-    oob_domain = _expand_env(raw.get("oob_domain", "")).strip()
-
-    store_path = str(raw.get(
-        "store_path", "./.dast_oob_cache",
-    )).strip()
-
-    try:
-        poll_interval = int(
-            raw.get("poll_interval_seconds", 60)
-        )
-    except (TypeError, ValueError):
-        poll_interval = 60
-    try:
-        poll_timeout = int(
-            raw.get("poll_timeout_seconds", 1800)
-        )
-    except (TypeError, ValueError):
-        poll_timeout = 1800
-
-    classes_raw = raw.get("classes", None)
-    if isinstance(classes_raw, list) and classes_raw:
-        classes = [
-            str(c).strip().lower() for c in classes_raw
-            if str(c).strip()
-        ]
-    else:
-        classes = [
-            "log4shell", "blind_xxe", "blind_ssrf",
-            "blind_rce", "blind_sqli",
-        ]
-
-    return OobConfig(
-        enabled=enabled,
-        server_url=server_url,
-        auth_token=auth_token,
-        oob_domain=oob_domain,
-        poll_interval_seconds=poll_interval,
-        poll_timeout_seconds=poll_timeout,
-        store_path=store_path,
-        classes=classes,
-    )
-
-
 # ====================================================================
 # SAST loader
 # ====================================================================
@@ -600,6 +507,7 @@ def load_sast_config(path: str | Path) -> SastConfig:
     except yaml.YAMLError as e:
         raise ConfigError(f"Invalid YAML in {path}: {e}") from e
 
+    edition = data.get("edition", {}) or {}
     sem = data.get("semgrep", {}) or {}
     sca = data.get("sca", {}) or {}
     gl = data.get("gitleaks", {}) or {}
@@ -627,6 +535,7 @@ def load_sast_config(path: str | Path) -> SastConfig:
     llm_api_key = _expand_env(oll.get("api_key", "")).strip()
 
     return SastConfig(
+        sast_only_semgrep=bool(edition.get("only_semgrep", True)),
         semgrep_configs=universal,
         semgrep_language_packs_enabled=lang_packs_enabled,
         semgrep_language_packs=lang_packs,
@@ -772,6 +681,7 @@ def load_dast_config(path: str | Path) -> DastConfig:
     crawl = data.get("crawl", {}) or {}
     payloads = data.get("payloads", {}) or {}
     timing = data.get("timing", {}) or {}
+    fuzz = data.get("fuzz", {}) or {}
     llm = data.get("llm", {}) or {}
     browser = data.get("browser", {}) or {}
     report = data.get("report", {}) or {}
@@ -784,7 +694,6 @@ def load_dast_config(path: str | Path) -> DastConfig:
     tech = data.get("tech_detection", {}) or {}
     if not tech:
         tech = (data.get("crawl", {}) or {}).get("tech_detection", {}) or {}
-    oob_raw = data.get("oob", {}) or {}
 
     target_max_pages = int(crawl.get("target_max_pages", 0))
     scan_max_duration_ms = int(
@@ -823,6 +732,8 @@ def load_dast_config(path: str | Path) -> DastConfig:
         )
 
     return DastConfig(
+        fuzz_enabled=bool(fuzz.get("enabled", False)),
+        fuzz_max_requests=int(fuzz.get("max_requests", 200)),
         profile=profile,
         airgap=bool(data.get("airgap", False)),
         profile_enabled_checks=[
@@ -929,6 +840,9 @@ def load_dast_config(path: str | Path) -> DastConfig:
         ollama_timeout_ms=int(llm.get("timeout_ms", 120_000)),
         ollama_max_retries=int(llm.get("max_retries", 3)),
         ollama_max_workers=int(llm.get("max_workers", 1)),
+        dast_llm_triage_budget_seconds=int(
+            llm.get("triage_budget_seconds", 180)
+        ),
 
         headless_mode=bool(browser.get("headless", True)),
         slow_mo=int(browser.get("slow_mo", 50)),
@@ -992,41 +906,6 @@ def load_dast_config(path: str | Path) -> DastConfig:
         enable_bruteforce_params=bool(
             checks.get("enable_bruteforce_params", False)
         ),
-        exploit_db_enabled=bool(
-            data.get("exploit_db", {}).get("enabled", False)
-        ),
-        exploit_db_rate_limit=int(
-            data.get("exploit_db", {}).get("rate_limit", 50)
-        ),
-        exploit_db_timeout_seconds=int(
-            data.get("exploit_db", {}).get("timeout_seconds", 300)
-        ),
-        nuclei_waf_rate_cap=int(
-            data.get("exploit_db", {}).get("waf_rate_cap", 50)
-        ),
-        exploit_db_severities=str(
-            data.get("exploit_db", {}).get(
-                "severities", "critical,high,medium",
-            )
-        ),
-        # --- NEW ---
-        exploit_db_include_headless=bool(
-            data.get("exploit_db", {}).get("include_headless", False)
-        ),
-        exploit_db_dast_fallback=bool(
-            data.get("exploit_db", {}).get("dast_fallback", True)
-        ),
-        exploit_db_include_info_for_cloud=bool(
-            data.get("exploit_db", {}).get(
-                "include_info_for_cloud", True,
-            )
-        ),
-        nuclei_interactsh_server=_expand_env(str(
-            data.get("exploit_db", {}).get("interactsh_server", "")
-        )).strip(),
-        nuclei_interactsh_token=_expand_env(str(
-            data.get("exploit_db", {}).get("interactsh_token", "")
-        )).strip(),
         waf_evasion=WafEvasionConfig(
             enabled=bool(waf.get("enabled", False)),
             level=str(waf.get("level", "moderate")),
@@ -1051,8 +930,6 @@ def load_dast_config(path: str | Path) -> DastConfig:
                 waf.get("escalate_to_aggressive_at", 2)
             ),
         ),
-
-        oob=_parse_oob(oob_raw),
 
         sca_enabled=bool(sca.get("enabled", True)),
         sca_scanners=list(sca.get("scanners", ["vuln"])),
@@ -1115,14 +992,4 @@ def load_dast_config(path: str | Path) -> DastConfig:
 
         enable_tech_detection=bool(tech.get("enabled", True)),
         tech_detection_timeout_ms=int(tech.get("timeout_ms", 10000)),
-        enable_vendored_payloads=bool(
-            data.get("payloads", {}).get(
-                "enable_vendored", True,
-            )
-        ),
-        vendored_payloads_max_per_attack=int(
-            data.get("payloads", {}).get(
-                "vendored_max_per_attack", 200,
-            )
-        ),
     )

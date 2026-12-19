@@ -24,10 +24,13 @@ def _queue() -> Queue:
     return Queue(get_settings().rq_queue_name, connection=_redis())
 
 
-def enqueue_scan(scan_id: str) -> str:
+def enqueue_scan(scan_id: str, scan_type: str | None = None) -> str:
     from cloud.worker.jobs import run_scan
 
-    job = _queue().enqueue(
+    name = (scan_type or "scanner").lower()
+    if name not in QUEUES:
+        name = "scanner"
+    job = Queue(name, connection=_redis()).enqueue(
         run_scan,
         scan_id,
         job_timeout=_JOB_TIMEOUT,
@@ -36,6 +39,60 @@ def enqueue_scan(scan_id: str) -> str:
         job_id=f"scan-{scan_id}",
     )
     return job.id
+
+
+QUEUES = (
+    "scanner", "sast", "dast", "sca", "secrets",
+    "combined", "image", "iac",
+)
+_CONCURRENCY_KEY = "scanner:worker_concurrency"
+_DEFAULT_CONCURRENCY = 1
+
+
+def _qkey(queue: str) -> str:
+    return f"{_CONCURRENCY_KEY}:{queue}"
+
+
+def set_worker_concurrency(count: int, queue: str = "scanner") -> int:
+    """Persist desired worker count for a queue in Redis."""
+    value = max(1, min(int(count), 16))
+    _redis().set(_qkey(queue), value)
+    return value
+
+
+def get_worker_concurrency(queue: str = "scanner") -> int | None:
+    """Return admin-set concurrency for a queue, or None for env default."""
+    try:
+        raw = _redis().get(_qkey(queue))
+        return int(raw) if raw is not None else None
+    except Exception:
+        return None
+
+
+def all_worker_concurrency() -> dict[str, int]:
+    """Desired concurrency for every managed queue.
+
+    Community and Trial are fixed at 1 worker per queue (8 total); only
+    Enterprise honours env overrides or Redis runtime changes.
+    """
+    try:
+        from cloud.settings import get_settings
+        settings = get_settings()
+        if getattr(settings, "scanner_mode", "") != "enterprise":
+            return {q: 1 for q in QUEUES}
+    except Exception:
+        return {q: 1 for q in QUEUES}
+    out = {}
+    for q in QUEUES:
+        value = get_worker_concurrency(q)
+        if value is None:
+            try:
+                from cloud.settings import get_settings
+                value = max(1, min(int(get_settings().worker_concurrency), 16))
+            except Exception:
+                value = _DEFAULT_CONCURRENCY
+        out[q] = value
+    return out
 
 
 def queue_length() -> int:
@@ -111,3 +168,14 @@ def eta_seconds(scan_type: str, ahead: int) -> int:
             "sca": 60.0, "secrets": 60.0,
         }.get(scan_type, 180.0)
     return int(avg * max(ahead, 1))
+
+def queue_depths() -> dict[str, int]:
+    """Pending job count for each managed queue."""
+    out = {}
+    for name in QUEUES:
+        try:
+            out[name] = len(Queue(name, connection=_redis()))
+        except Exception:
+            out[name] = 0
+    return out
+

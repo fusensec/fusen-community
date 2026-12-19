@@ -188,7 +188,7 @@ async def capture_payload_poc(
 
     payload_text = str(payload)
     stripped = payload_text.strip()
-    # Long OOB payloads rarely appear verbatim in rendered text, so
+    # Long payloads rarely appear verbatim in rendered text, so
     # use a short distinctive slice for DOM matching as a fallback.
     needle = stripped[:24] if len(stripped) > 24 else stripped
     if len(needle) < 8:

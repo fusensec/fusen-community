@@ -1,184 +1,20 @@
-"""Admin endpoints for global config and trial management."""
+"""Admin endpoints: leads, scans and feedback."""
 from __future__ import annotations
 
-from uuid import UUID
-
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, Field
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cloud.api.deps import db_session, require_admin
 from cloud.db.models.scan import Scan
 from cloud.db.models.scan_feedback import ScanFeedback
-from cloud.db.models.trial_survey import TrialSurvey
 from cloud.db.models.user import User
-from cloud.schemas.trial import GlobalConfigOut, GlobalConfigUpdate
-from cloud.services import admin_service
 from cloud.services.audit_service import log_action
-from cloud.services.trial_service import get_or_create_global_config
+from cloud.services import queue_service
 
 
 router = APIRouter(prefix="/admin", tags=["admin"])
-
-
-# ----------------------------------------------------------------
-# Global config
-# ----------------------------------------------------------------
-@router.get("/config", response_model=GlobalConfigOut)
-async def get_config(
-    admin: User = Depends(require_admin),
-    db: AsyncSession = Depends(db_session),
-) -> GlobalConfigOut:
-    cfg = await get_or_create_global_config(db)
-    return GlobalConfigOut.model_validate(cfg)
-
-
-@router.put("/config", response_model=GlobalConfigOut)
-async def update_config(
-    payload: GlobalConfigUpdate,
-    admin: User = Depends(require_admin),
-    db: AsyncSession = Depends(db_session),
-) -> GlobalConfigOut:
-    cfg = await get_or_create_global_config(db)
-    updates = payload.model_dump(exclude_unset=True)
-    cfg = await admin_service.update_global_config(
-        db, cfg, updates, admin.email,
-    )
-    await log_action(
-        db,
-        actor_user_id=admin.id,
-        action="admin.config_updated",
-        target_type="global_config",
-        target_id="1",
-        details=updates,
-    )
-    await db.commit()
-    return GlobalConfigOut.model_validate(cfg)
-
-
-# ----------------------------------------------------------------
-# Trials
-# ----------------------------------------------------------------
-@router.get("/trials")
-async def list_trials(
-    status_filter: str | None = Query(default=None, alias="status"),
-    limit: int = Query(default=50, ge=1, le=200),
-    offset: int = Query(default=0, ge=0),
-    admin: User = Depends(require_admin),
-    db: AsyncSession = Depends(db_session),
-) -> dict:
-    rows, total = await admin_service.list_trials(
-        db, status=status_filter, limit=limit, offset=offset,
-    )
-    items = []
-    for trial, user in rows:
-        items.append({
-            "id": str(trial.id),
-            "status": trial.status.value,
-            "started_at": trial.started_at.isoformat(),
-            "expires_at": trial.expires_at.isoformat(),
-            "converted_at": (
-                trial.converted_at.isoformat()
-                if trial.converted_at else None
-            ),
-            "sast_scans_used": trial.sast_scans_used,
-            "dast_scans_used": trial.dast_scans_used,
-            "combined_scans_used": trial.combined_scans_used,
-            "sca_scans_used": trial.sca_scans_used,
-            "secrets_scans_used": trial.secrets_scans_used,
-            "max_sast_scans": trial.max_sast_scans,
-            "max_dast_scans": trial.max_dast_scans,
-            "max_combined_scans": trial.max_combined_scans,
-            "override_limits": trial.override_limits,
-            "notes": trial.notes,
-            "user": {
-                "id": str(user.id),
-                "email": user.email,
-                "full_name": user.full_name,
-                "company": user.company,
-                "email_verified": user.email_verified,
-                "created_at": user.created_at.isoformat(),
-                "last_login_at": (
-                    user.last_login_at.isoformat()
-                    if user.last_login_at else None
-                ),
-            },
-        })
-    return {"items": items, "total": total, "limit": limit, "offset": offset}
-
-
-@router.get("/trials/{trial_id}")
-async def get_trial(
-    trial_id: UUID,
-    admin: User = Depends(require_admin),
-    db: AsyncSession = Depends(db_session),
-) -> dict:
-    row = await admin_service.get_trial_with_user(db, trial_id)
-    if row is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Trial not found.",
-        )
-    trial, user = row
-    return {
-        "id": str(trial.id),
-        "status": trial.status.value,
-        "started_at": trial.started_at.isoformat(),
-        "expires_at": trial.expires_at.isoformat(),
-        "converted_at": (
-            trial.converted_at.isoformat()
-            if trial.converted_at else None
-        ),
-        "sast_scans_used": trial.sast_scans_used,
-        "dast_scans_used": trial.dast_scans_used,
-        "combined_scans_used": trial.combined_scans_used,
-        "sca_scans_used": trial.sca_scans_used,
-        "secrets_scans_used": trial.secrets_scans_used,
-        "override_limits": trial.override_limits,
-        "notes": trial.notes,
-        "user": {
-            "id": str(user.id),
-            "email": user.email,
-            "full_name": user.full_name,
-            "company": user.company,
-            "email_verified": user.email_verified,
-        },
-    }
-
-
-@router.patch("/trials/{trial_id}")
-async def patch_trial(
-    trial_id: UUID,
-    payload: dict,
-    admin: User = Depends(require_admin),
-    db: AsyncSession = Depends(db_session),
-) -> dict:
-    row = await admin_service.get_trial_with_user(db, trial_id)
-    if row is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Trial not found.",
-        )
-    trial, user = row
-    trial = await admin_service.patch_trial(db, trial, payload)
-
-    await log_action(
-        db,
-        actor_user_id=admin.id,
-        action="admin.trial_patched",
-        target_type="trial",
-        target_id=str(trial.id),
-        details=payload,
-    )
-    await db.commit()
-
-    return {
-        "id": str(trial.id),
-        "status": trial.status.value,
-        "expires_at": trial.expires_at.isoformat(),
-        "override_limits": trial.override_limits,
-        "notes": trial.notes,
-    }
 
 
 # ----------------------------------------------------------------
@@ -250,7 +86,7 @@ async def admin_list_scans(
     _: User = Depends(require_admin),
     db: AsyncSession = Depends(db_session),
 ):
-    """List all scans across every trial, newest first."""
+    """List all scans across all users, newest first."""
     q = (
         select(Scan, User)
         .join(User, Scan.user_id == User.id)
@@ -347,44 +183,38 @@ async def admin_list_feedback(
     }
 
 
-# ----------------------------------------------------------------
-# Trial surveys
-# ----------------------------------------------------------------
-@router.get("/surveys")
-async def admin_list_surveys(
-    only_submitted: bool = Query(default=False),
-    limit: int = Query(default=100, ge=1, le=500),
-    _: User = Depends(require_admin),
+class WorkerConcurrencyIn(BaseModel):
+    concurrency: int = Field(ge=1, le=16)
+    queue: str = "scanner"
+
+
+@router.put("/worker-concurrency")
+async def update_worker_concurrency(
+    payload: WorkerConcurrencyIn,
+    admin: User = Depends(require_admin),
     db: AsyncSession = Depends(db_session),
 ):
-    """Return all trial surveys, newest first."""
-    q = (
-        select(TrialSurvey, User)
-        .join(User, TrialSurvey.user_id == User.id)
-        .order_by(desc(TrialSurvey.created_at))
-        .limit(limit)
+    """Set per-queue worker concurrency (Enterprise edition only)."""
+    from cloud.settings import get_settings
+    if get_settings().scanner_mode != "enterprise":
+        raise HTTPException(
+            403,
+            "Worker concurrency can only be changed in the Enterprise edition.",
+        )
+    queue = str(getattr(payload, "queue", "scanner") or "scanner")
+    if queue not in queue_service.QUEUES:
+        raise HTTPException(
+            400,
+            f"queue must be one of: {', '.join(queue_service.QUEUES)}",
+        )
+    value = queue_service.set_worker_concurrency(payload.concurrency, queue)
+    await log_action(
+        db,
+        actor_user_id=admin.id,
+        action="admin.worker_concurrency_updated",
+        target_type="worker",
+        details={"queue": queue, "concurrency": value},
     )
-    if only_submitted:
-        q = q.where(TrialSurvey.submitted_at.is_not(None))
-
-    rows = list((await db.execute(q)).all())
-    return {
-        "items": [
-            {
-                "id": s.id,
-                "rating": s.rating,
-                "nps": s.nps,
-                "reason": s.reason,
-                "comment": s.comment,
-                "would_recommend": s.would_recommend,
-                "submitted_at": (
-                    s.submitted_at.isoformat()
-                    if s.submitted_at else None
-                ),
-                "created_at": s.created_at.isoformat(),
-                "user_email": u.email,
-                "user_company": u.company,
-            }
-            for s, u in rows
-        ],
-    }
+    await db.commit()
+    return {"queue": queue, "worker_concurrency": value,
+            "all": queue_service.all_worker_concurrency()}

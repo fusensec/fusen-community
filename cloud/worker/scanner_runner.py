@@ -14,21 +14,9 @@ provided, so they always win.
 This replaces a previous version that called ``SastConfig()`` and
 ``DastConfig()`` directly, silently ignoring every yaml setting.
 
-OOB collaborator
-----------------
-``_build_dast_config`` copies the six ``SCANNER_OOB_*`` settings
-from ``cloud.settings`` into ``cfg.oob``. All six default off in
-``cloud/settings.py``, so a deployment that never sets them gets
-``cfg.oob.enabled == False`` and the DAST scanner behaves exactly
-as it did before OOB support existed.
 
-``run_dast`` and ``run_combined`` accept an optional ``scan_id``
-that is set on the ``DastConfig`` as ``_scan_id``. The DAST
-correlator reads it via ``getattr(self.config, "_scan_id",
-"unknown")`` to key the OOB store by scan. When ``scan_id`` is
-empty (e.g. an ad-hoc run), the correlator falls back to
-``"unknown"`` — OOB still works within the process, but the store
-record is not scan-scoped.
+``run_dast`` and ``run_combined`` accept an optional ``scan_id``,
+which is set on the ``DastConfig`` as ``_scan_id``.
 """
 from __future__ import annotations
 
@@ -85,7 +73,7 @@ def _build_sast_config(output_dir: Path):
 
     s = get_settings()
     cfg.report_output_dir = str(output_dir)
-    cfg.ollama_host = s.ollama_host
+    cfg.ollama_host = (getattr(s, "llm_base_url", "") or s.ollama_host)
     return cfg
 
 
@@ -98,10 +86,6 @@ def _build_dast_config(
     the report output directory and ``headless_mode`` (the cloud
     worker has no display, so headless is mandatory).
 
-    OOB settings are copied from ``cloud.settings`` when
-    ``oob_enabled`` is True. Every field defaults off in
-    ``cloud/settings.py``, so a deployment without ``SCANNER_OOB_*``
-    in its env gets ``cfg.oob.enabled == False``.
     """
     from config.settings import DastConfig, load_dast_config
 
@@ -157,33 +141,13 @@ def _build_dast_config(
             per_scan.get("disabled_checks")
         )
     cfg.report_output_dir = str(output_dir)
-    cfg.ollama_host = s.ollama_host
+    cfg.ollama_host = (getattr(s, "llm_base_url", "") or s.ollama_host)
     cfg.ollama_api_url = (
-        s.ollama_host.rstrip("/") + "/api/generate"
-        if s.ollama_host else ""
+        (getattr(s, "llm_base_url", "") or s.ollama_host).rstrip("/") + "/api/generate"
+        if (getattr(s, "llm_base_url", "") or s.ollama_host) else ""
     )
     cfg.headless_mode = True
 
-    # --- OOB collaborator ---------------------------------------
-    # Cloud settings override whatever the yaml set. All six
-    # default off in cloud/settings.py, so a deployment without
-    # SCANNER_OOB_* in its env gets cfg.oob.enabled == False and
-    # the DAST scanner stays OOB-off.
-    # OOB/blind checks are comprehensive-only regardless of env/YAML:
-    # quick and normal profiles must stay fast and in-band only.
-    cfg.oob.enabled = False  # no collaborator bundled in Community
-    if cfg.oob.enabled:
-        cfg.oob.server_url = s.oob_server_url
-        cfg.oob.auth_token = s.oob_auth_token
-        cfg.oob.oob_domain = s.oob_domain
-        cfg.oob.poll_interval_seconds = s.oob_poll_interval_seconds
-        cfg.oob.poll_timeout_seconds = s.oob_poll_timeout_seconds
-        cfg.oob.store_path = s.oob_store_path
-        cfg.oob.classes = s.oob_classes_list
-        logger.info(
-            "OOB enabled for cloud DAST: collaborator=%s domain=%s",
-            cfg.oob.server_url, cfg.oob.oob_domain,
-        )
     # Pass through optional DAST toggles from env to the DAST config
     cfg.enable_wappalyzer = bool(
         getattr(s, "enable_wappalyzer", True)
@@ -197,25 +161,6 @@ def _build_dast_config(
     cfg.waf_evasion.enable_xss_waf_payloads = bool(
         getattr(s, "enable_xss_waf_payloads", True)
     )
-    cfg.exploit_db_enabled = bool(
-        getattr(s, "exploit_db_enabled", True)
-    )
-    cfg.exploit_db_rate_limit = int(
-        getattr(s, "exploit_db_rate_limit", 50)
-    )
-    cfg.exploit_db_timeout_seconds = int(
-        getattr(s, "exploit_db_timeout_seconds", 300)
-    )
-    # --- Vendored payloads (Phase 6) ---------------------------
-    # Propagate the cloud setting into the DAST config so the
-    # scanner's build_payload_set can pick it up in scan().
-    cfg.enable_vendored_payloads = bool(
-        getattr(s, "enable_vendored_payloads", True)
-    )
-    cfg.vendored_payloads_max_per_attack = int(
-        getattr(s, "vendored_payloads_max_per_attack", 200)
-    )
-
     # --- Air-gap / runtime network isolation ------------------
     # In air-gap mode scanner data must come only from baked/local
     # files. Trivy must not refresh its DB, and Retire.js must never
@@ -226,9 +171,6 @@ def _build_dast_config(
         cfg.sca_offline_scan = True
         cfg.client_library_retire_enabled = False
 
-    # --- Nuclei OAST routing -----------------------------------
-    # Cloud env overrides the YAML so we can point every blind
-    # template at a self-hosted Interactsh-compatible server.
         logger.info(
             "Air-gap enabled for cloud DAST: Trivy offline, "
             "Retire.js downloads disabled",
@@ -236,42 +178,90 @@ def _build_dast_config(
     return cfg
 
 
-def _llm_display_label(s) -> str:
-    """Return a report-friendly engine label matching the config."""
+def _default_model_cfg():
+    """Load sastconfig.yaml for callers that have no active config."""
+    yaml_path = _find_config_file("sastconfig.yaml")
+    if yaml_path is None:
+        return None
+    try:
+        from config.settings import load_sast_config
+        return load_sast_config(yaml_path)
+    except Exception as e:
+        logger.warning("Could not load %s for LLM models: %s", yaml_path, e)
+        return None
+
+
+def _explicit_llm_setting(s, name: str):
+    """Return a settings value only when it was explicitly configured.
+
+    Pydantic fills every field with a default, so a plain ``getattr``
+    cannot tell "user set SCANNER_LLM_MODEL" from "built-in default".
+    Config files own the model names by default; an explicit .env /
+    environment value wins.
+    """
+    from cloud.settings import Settings
+    value = getattr(s, name, None)
+    default = Settings.model_fields[name].default
+    return value if value not in (None, "", default) else None
+
+
+def _model_for(s, cfg=None, purpose: str | None = None) -> str:
+    """Resolve a model name: explicit .env first, then config file."""
+    env_name = "llm_model" if not purpose else f"llm_model_{purpose}"
+    explicit = _explicit_llm_setting(s, env_name)
+    if explicit:
+        return explicit
+    cfg_name = "ollama_model" if not purpose else f"ollama_model_{purpose}"
+    if cfg is not None:
+        value = getattr(cfg, cfg_name, "") or ""
+        if value:
+            return value
+    return getattr(s, env_name, "") or "deepseek-coder-v2:16b"
+
+
+def _llm_display_label(s, cfg=None, purpose: str | None = None) -> str:
+    """Return a report-friendly engine label matching the resolved model."""
     if not s.llm_enabled:
         return "none (evidence-only)"
+    model = _model_for(s, cfg, purpose)
     if s.llm_provider == "openai":
         base = (s.llm_base_url or "").lower()
         if "openrouter" in base:
-            return f"openrouter ({s.llm_model})"
+            return f"openrouter ({model})"
         if "groq" in base:
-            return f"groq ({s.llm_model})"
+            return f"groq ({model})"
         if "openai" in base:
-            return f"openai ({s.llm_model})"
-        return f"openai-compatible ({s.llm_model})"
-    return f"ollama ({s.llm_model})"
+            return f"openai ({model})"
+        return f"openai-compatible ({model})"
+    return f"ollama ({model})"
 
 
-def _build_client():
-    """Build the LLM client from current settings."""
+def _build_client(cfg=None):
+    """Build the LLM client from settings + the active config file.
+
+    Model names come from sastconfig.yaml / dastconfig.yaml by default;
+    an explicit SCANNER_LLM_MODEL* value in .env overrides them.
+    """
     s = get_settings()
     return build_llm_client(
         provider=s.llm_provider,
-        ollama_host=s.ollama_host,
-        ollama_model=s.llm_model,
+        ollama_host=(getattr(s, "llm_base_url", "") or s.ollama_host),
+        ollama_model=_model_for(s, cfg),
         openai_base_url=s.llm_base_url,
         openai_api_key=s.llm_api_key,
-        openai_model=s.llm_model,
-        model_triage=s.llm_model_triage,
-        model_patch=s.llm_model_patch,
-        model_summary=s.llm_model_summary,
-        model_dast=s.llm_model_dast,
+        openai_model=_model_for(s, cfg),
+        model_triage=_model_for(s, cfg, "triage"),
+        model_patch=_model_for(s, cfg, "patch"),
+        model_summary=_model_for(s, cfg, "summary"),
+        model_dast=_model_for(s, cfg, "dast"),
         context_window=s.llm_context_window,
         temperature=s.llm_temperature,
-        timeout=max(30, s.llm_timeout_ms // 1000),
+        timeout=max(30, (
+            int(getattr(cfg, "ollama_timeout_ms", 0) or s.llm_timeout_ms)
+            if cfg else s.llm_timeout_ms
+        ) // 1000),
         max_retries=s.llm_max_retries,
     )
-
 
 class _NoopProgress:
     def __init__(self, *a, **kw): pass
@@ -287,11 +277,10 @@ async def run_sast(
     output_dir: Path,
     progress_cb=None,
     display_name: str = "",
+    only: Optional[str] = None,
 ) -> ScanSummary:
     """Run SAST against an extracted source tree.
 
-    SAST has no OOB path. This function is unchanged from the
-    pre-OOB version except for docstring.
     """
     from sast.orchestrator import SastOrchestrator
 
@@ -302,12 +291,15 @@ async def run_sast(
     if not display_target:
         display_target = getattr(target_dir, "name", "") or "src"
     cfg.report_display_target = display_target
-    cfg.report_llm_display = _llm_display_label(s)
+    cfg.report_llm_display = _llm_display_label(s, cfg, purpose="triage")
 
+    # Standalone SCA/secrets rely on scanner signatures; LLM
+    # triage (SAST-oriented code analysis) adds delay and no value.
+    standalone = only in ("sca", "secrets")
     llm = None
-    if s.llm_enabled:
+    if s.llm_enabled and not standalone:
         try:
-            llm = _build_client()
+            llm = _build_client(cfg)
             ok, msg = llm.health_check()
             if ok:
                 logger.info("SAST LLM ready: %s", msg)
@@ -320,15 +312,84 @@ async def run_sast(
             logger.warning("SAST LLM init failed: %s", e)
             llm = None
 
+    # Standalone SCA / secrets scans run only their own engine.
+    no_sast = standalone
+    no_sca = only == "secrets"
+    no_secrets = only == "sca"
+    if only == "sca":
+        cfg.sca_scanners = ["vuln"]
+
     orch = SastOrchestrator(
         config=cfg,
+        no_sast=no_sast,
+        no_sca=no_sca,
+        no_secrets=no_secrets,
         llm_client=llm,
-        enable_llm=True,
+        enable_llm=not standalone,
         progress=progress_cb or _NoopProgress(),
     )
-    return await asyncio.to_thread(
+    # standalone_llm
+    report_title = None
+    if only == "sca":
+        report_title = "Software Composition Analysis Report"
+    elif only == "secrets":
+        report_title = "Secrets Detection Report"
+    summary = await asyncio.to_thread(
         orch.run, str(target_dir), None, True,
+        True, None, report_title,
     )
+    if only:
+        summary.scan_type = only.upper()
+    return summary
+
+
+async def run_image(
+    target: str,
+    output_dir: Path,
+    progress_cb=None,
+    scan_id: str = "",
+    scan_config: Optional[dict] = None,
+) -> ScanSummary:
+    """Scan a container image reference with Trivy and write reports."""
+    from datetime import datetime, timezone
+
+    from core.models import ScanSummary
+    from sast.orchestrator import SastOrchestrator
+    from sast.runners.image_runner import ImageRunner
+
+    progress = progress_cb or _NoopProgress()
+    progress.start("Container image scan")
+    if scan_id:
+        # keep signature symmetric with other runners
+        pass
+    cfg = _build_sast_config(output_dir)
+    cfg.report_llm_display = _llm_display_label(get_settings(), cfg)
+    if not ImageRunner.is_available():
+        raise RuntimeError("Trivy is required for image scanning")
+    findings = await asyncio.to_thread(
+        ImageRunner(scan_timeout=int(getattr(cfg, "sca_scan_timeout", 1800))).run,
+        target,
+    )
+    summary = ScanSummary(
+        target=target,
+        scan_type="image",
+        scan_date=datetime.now(timezone.utc).isoformat(),
+        findings=findings,
+        raw_findings_count=len(findings),
+        llm_provider="none",
+    )
+    summary.recompute_counts()
+    progress.finish(f"{len(findings)} finding(s)")
+
+    orch = SastOrchestrator(
+        config=cfg, llm_client=None, enable_llm=False, progress=progress,
+    )
+    pdf = output_dir / "report-image.pdf"
+    orch._write_pdf(summary, str(pdf),
+                    title="Container Image Security Report")
+    orch._write_json(summary, str(pdf))
+    orch._write_sarif(summary, str(pdf))
+    return summary
 
 
 def _load_auth_config(scan_config: Optional[dict] = None):
@@ -388,28 +449,23 @@ async def run_dast(
 ) -> ScanSummary:
     """Run DAST against a live target.
 
-    ``scan_id`` is optional. When supplied, it is set on the
-    ``DastConfig`` as ``_scan_id`` so the OOB correlator can key
-    its store by scan. When omitted (ad-hoc CLI-style calls), the
-    correlator falls back to ``"unknown"`` and OOB still works
-    within the process — the store just isn't scan-scoped.
+    ``scan_id`` is optional; when supplied it is set on the
+    ``DastConfig`` as ``_scan_id``.
     """
     from dast.scanner import DastScanner
 
     cfg = _build_dast_config(output_dir, scan_config=scan_config)
 
-    # Explicitly assign the scan_id so the OOB correlator
-    # correctly scopes its storage.
     if scan_id:
         cfg._scan_id = scan_id
         
     s = get_settings()
-    cfg.report_llm_display = _llm_display_label(s)
+    cfg.report_llm_display = _llm_display_label(s, cfg, purpose="dast")
 
     llm = None
     if s.llm_enabled:
         try:
-            llm = _build_client()
+            llm = _build_client(cfg)
             ok, msg = llm.health_check()
             if ok:
                 logger.info("DAST LLM ready: %s", msg)
@@ -449,8 +505,7 @@ async def run_combined(
 ) -> ScanSummary:
     """Run SAST on source and DAST on URL, then merge.
 
-    ``scan_id`` is passed through to ``run_dast`` only. The SAST
-    leg has no OOB path, so it does not need the ID.
+    ``scan_id`` is passed through to ``run_dast`` only.
     """
     logger.info("Combined: running SAST on %s", target_dir)
     sast_summary = await run_sast(
@@ -502,3 +557,43 @@ def _merge_summaries(sast: ScanSummary, dast: ScanSummary) -> ScanSummary:
     )
     merged.recompute_counts()
     return merged
+
+async def run_iac(
+    target_dir: Path,
+    output_dir: Path,
+    progress_cb=None,
+    display_name: str = "",
+) -> ScanSummary:
+    """Scan infrastructure-as-code files with Checkov."""
+    from datetime import datetime, timezone
+    from core.models import ScanSummary
+    from sast.runners.checkov_runner import CheckovRunner
+
+    progress = progress_cb or _NoopProgress()
+    progress.start("Checkov (IaC)")
+    if not CheckovRunner.is_available():
+        raise RuntimeError("Checkov is required for IaC scanning (pip install checkov)")
+    cfg = _build_sast_config(output_dir)
+    findings = await asyncio.to_thread(
+        CheckovRunner(
+            scan_timeout=int(getattr(cfg, "sca_scan_timeout", 1800)),
+        ).run,
+        str(target_dir),
+    )
+    summary = ScanSummary(
+        target=display_name or str(target_dir),
+        scan_type="iac",
+        scan_date=datetime.now(timezone.utc).isoformat(),
+        findings=findings,
+        raw_findings_count=len(findings),
+        llm_provider="none",
+    )
+    summary.recompute_counts()
+    progress.finish(f"{len(findings)} finding(s)")
+    orch = SastOrchestrator(config=cfg, llm_client=None, enable_llm=False, progress=progress)
+    pdf = output_dir / "report-iac.pdf"
+    orch._write_pdf(summary, str(pdf), title="Infrastructure as Code Security Report")
+    orch._write_json(summary, str(pdf))
+    orch._write_sarif(summary, str(pdf))
+    return summary
+

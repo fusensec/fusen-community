@@ -1,4 +1,4 @@
-"""Scan record: one scan run by one trial user."""
+"""Scan record: one scan run by one user."""
 from __future__ import annotations
 
 from datetime import datetime
@@ -24,12 +24,6 @@ from cloud.db.enums import ScanStatus, ScanType, SourceType
 class Scan(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     __tablename__ = "scans"
 
-    trial_id: Mapped[UUID] = mapped_column(
-        PG_UUID(as_uuid=True),
-        ForeignKey("trials.id", ondelete="CASCADE"),
-        index=True,
-        nullable=False,
-    )
     user_id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="CASCADE"),
@@ -51,6 +45,14 @@ class Scan(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     )
     source_ref: Mapped[str] = mapped_column(String(1024), default="", nullable=False)
     source_meta: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
+    # Dashboard grouping / org rollup
+    repo_name: Mapped[Optional[str]] = mapped_column(
+        String(512), nullable=True, index=True,
+    )
+    org_id: Mapped[Optional[UUID]] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="SET NULL"),
+        nullable=True, index=True,
+    )
     scan_config: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
 
     # --- Execution ---
@@ -95,6 +97,7 @@ class Scan(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # Machine-readable SARIF export (SAST and/or DAST), uploaded to
     # reports/<scan-id>/report.sarif by the worker alongside the JSON.
     report_sarif_key: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+    report_sbom_key: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
 
     # --- Correlation ---
     correlated_scan_id: Mapped[Optional[UUID]] = mapped_column(
@@ -103,7 +106,6 @@ class Scan(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         nullable=True,
     )
 
-    trial = relationship("Trial", back_populates="scans")
     findings = relationship(
         "Finding",
         back_populates="scan",

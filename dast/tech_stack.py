@@ -13,7 +13,7 @@ Runs once per target, at scan start. Uses seven layers, in order:
 
 Layers 6 and 7 feed the same TechStack. Cloud detection produces
 ``TechStack.cloud_provider`` and AI detection produces
-``TechStack.ai_frameworks``. Both feed the Nuclei tag plan (see
+``TechStack.ai_frameworks``. Both feed the engine detection (see
 ``dast/exploit/version_match.py``) and the per-page classifier
 boost tables (see ``dast/injectors/page_context.py``).
 """

@@ -1,4 +1,4 @@
-"""Per-scan profile/auth settings from the trial GUI reach the worker."""
+"""Per-scan profile/auth settings from the web GUI reach the worker."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -13,11 +13,11 @@ from cloud.services.scan_config import (
 def test_normalize_drops_unknown_keys_and_bad_profiles():
     cfg = normalize_scan_config({
         "profile": "turbo",
-        "enabled_checks": ["llm-security", "x" * 100, "api-scan"],
+        "enabled_checks": ["sqli", "x" * 100, "api-scan"],
         "auth": {"type": "magic"},
         "evil": "drop",
     })
-    assert cfg == {"enabled_checks": ["llm-security", "api-scan"]}
+    assert cfg == {"enabled_checks": ["sqli", "api-scan"]}
 
 
 def test_seal_hides_plaintext_auth_and_roundtrips(monkeypatch):
@@ -26,14 +26,14 @@ def test_seal_hides_plaintext_auth_and_roundtrips(monkeypatch):
         lambda: SimpleNamespace(secret_key="x" * 40),
     )
     raw = {
-        "profile": "custom",
-        "enabled_checks": ["llm-security"],
+        "profile": "normal",
+        "enabled_checks": ["sqli"],
         "auth": {"type": "bearer", "bearer_token": "supersecret"},
     }
     stored = seal_scan_config(raw)
     assert "auth" not in stored
     assert "supersecret" not in str(stored)
-    assert stored["profile"] == "custom"
+    assert stored["profile"] == "normal"
     assert unseal_auth(stored) == raw["auth"]
 
 
@@ -57,29 +57,28 @@ def test_worker_uses_per_scan_profile_and_checks(monkeypatch, tmp_path):
     monkeypatch.setattr(
         sr, "get_settings",
         lambda: SimpleNamespace(
-            dast_profile="normal", oob_enabled=False,
+            dast_profile="normal",
             ollama_host="", llm_enabled=False, airgap=False,
-            nuclei_interactsh_server="", nuclei_interactsh_token="",
         ),
     )
     cfg = sr._build_dast_config(
         tmp_path,
         scan_config={
-            "profile": "custom",
-            "enabled_checks": ["llm-security", "pqc-tls"],
+            "profile": "normal",
+            "enabled_checks": ["sqli", "xss"],
         },
     )
-    assert cfg.profile == "custom"
-    assert cfg.profile_enabled_checks == ["llm-security", "pqc-tls"]
+    assert cfg.profile == "normal"
+    assert cfg.profile_enabled_checks == ["sqli", "xss"]
 
 
-def test_trial_worker_accepts_per_scan_auth(monkeypatch):
+def test_community_worker_accepts_per_scan_auth(monkeypatch):
     import cloud.worker.scanner_runner as sr
 
     monkeypatch.setattr(
         "cloud.settings.get_settings",
         lambda: SimpleNamespace(
-            secret_key="y" * 40, scanner_mode="trial",
+            secret_key="y" * 40, scanner_mode="community",
             auth_config_path="",
         ),
     )

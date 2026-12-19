@@ -28,23 +28,6 @@ Layer semantics
                  variants (open redirect via form field vs. via
                  query parameter).
 
-OOB flag
---------
-``requires_oob=True`` marks a type whose confirmation depends on
-an out-of-band callback from the target to a collaborator server.
-The ``DynamicTester`` and the API walkers must generate a
-correlation ID and register it with the ``OOBCorrelator`` before
-sending the payload. The scanner's poller resolves the finding
-after the injection phase completes. In-band confirmation is not
-attempted for these types; the ``FindingConfirmer._confirm_oob``
-stub returns a pending result so the finding is emitted but not
-marked ``TRUE_POSITIVE`` until the poller runs.
-
-The four ``blind_*`` types below are the only OOB types. Log4Shell
-also has an OOB variant but is not marked ``requires_oob`` because
-it has both an in-band path (probable, medium confidence) and an
-OOB path (confirmed, high confidence) selected at runtime by the
-log4shell check itself.
 """
 from __future__ import annotations
 
@@ -64,7 +47,6 @@ class VulnType:
     requires_xml_body: bool = False
     requires_json_body: bool = False
     is_destructive: bool = False
-    requires_oob: bool = False
 
 
 REGISTRY: dict[str, VulnType] = {
@@ -362,71 +344,6 @@ REGISTRY: dict[str, VulnType] = {
     ),
 
     # =================================================================
-    # Blind (OOB-confirmed) classes
-    #
-    # These have no in-band signal. The scanner generates an OOB
-    # correlation ID, injects a payload that reaches the collaborator,
-    # and defers the verdict to the poller that runs after the
-    # injection phase. All four are check-layer because they need
-    # the page context (form field names, URL parameters, XML bodies)
-    # to build the OOB payload.
-    # =================================================================
-    "blind_xxe": VulnType(
-        key="blind_xxe",
-        label="Blind XXE",
-        cwe="CWE-611",
-        owasp="A04:2021",
-        default_severity="CRITICAL",
-        default_mitigation=(
-            "Disable external entity resolution in all XML parsers. "
-            "Prefer a hardened parser that rejects DTDs entirely."
-        ),
-        layer="check",
-        requires_xml_body=True,
-        requires_oob=True,
-    ),
-    "blind_ssrf": VulnType(
-        key="blind_ssrf",
-        label="Blind SSRF",
-        cwe="CWE-918",
-        owasp="A10:2021",
-        default_severity="HIGH",
-        default_mitigation=(
-            "Validate destination URLs against an allowlist. Block "
-            "RFC1918, loopback, and cloud metadata IP ranges."
-        ),
-        layer="check",
-        requires_oob=True,
-    ),
-    "blind_rce": VulnType(
-        key="blind_rce",
-        label="Blind RCE",
-        cwe="CWE-94",
-        owasp="A03:2021",
-        default_severity="CRITICAL",
-        default_mitigation=(
-            "Never pass user input to system calls or eval. Use "
-            "argument-list process APIs instead of shell strings."
-        ),
-        layer="check",
-        is_destructive=True,
-        requires_oob=True,
-    ),
-    "blind_sqli": VulnType(
-        key="blind_sqli",
-        label="Blind SQL Injection",
-        cwe="CWE-89",
-        owasp="A03:2021",
-        default_severity="CRITICAL",
-        default_mitigation=(
-            "Use parameterized queries. Never concatenate or "
-            "interpolate user input into SQL."
-        ),
-        layer="check",
-        requires_oob=True,
-    ),
-
-    # =================================================================
     # Previously unwired checks and the missingattacks priority classes.
     #
     # Giving these real registry entries (instead of falling through to
@@ -694,88 +611,6 @@ REGISTRY: dict[str, VulnType] = {
         ),
         layer="check",
     ),
-    # OWASP LLM Top 10 (2025) — testable black-box subset
-    "llm01_prompt_injection": VulnType(
-        key="llm01_prompt_injection",
-        label="LLM01: Prompt Injection",
-        cwe="CWE-1427", owasp="LLM01:2025", default_severity="HIGH",
-        default_mitigation=(
-            "Enforce instruction hierarchy, treat model input as untrusted, "
-            "validate outputs, and isolate privileged tool access."
-        ),
-        layer="check",
-    ),
-    "llm02_sensitive_disclosure": VulnType(
-        key="llm02_sensitive_disclosure",
-        label="LLM02: Sensitive Information Disclosure",
-        cwe="CWE-200", owasp="LLM02:2025", default_severity="HIGH",
-        default_mitigation=(
-            "Keep secrets out of model context, filter responses, and "
-            "apply least-privilege data access."
-        ),
-        layer="check",
-    ),
-    "llm05_improper_output": VulnType(
-        key="llm05_improper_output",
-        label="LLM05: Improper Output Handling",
-        cwe="CWE-79", owasp="LLM05:2025", default_severity="MEDIUM",
-        default_mitigation=(
-            "Treat model output as untrusted: encode it for the output "
-            "context and validate before use in SQL, shell, or HTML."
-        ),
-        layer="check",
-    ),
-    "llm06_excessive_agency": VulnType(
-        key="llm06_excessive_agency",
-        label="LLM06: Excessive Agency",
-        cwe="CWE-862", owasp="LLM06:2025", default_severity="MEDIUM",
-        default_mitigation=(
-            "Require human approval for high-impact tool calls and grant "
-            "the model only the minimum permissions it needs."
-        ),
-        layer="check",
-    ),
-    "llm07_system_prompt_leak": VulnType(
-        key="llm07_system_prompt_leak",
-        label="LLM07: System Prompt Leakage",
-        cwe="CWE-200", owasp="LLM07:2025", default_severity="MEDIUM",
-        default_mitigation=(
-            "Do not place secrets in system prompts and add explicit "
-            "instructions against revealing them."
-        ),
-        layer="check",
-    ),
-    "llm08_vector_weakness": VulnType(
-        key="llm08_vector_weakness",
-        label="LLM08: Vector and Embedding Weaknesses",
-        cwe="CWE-668", owasp="LLM08:2025", default_severity="MEDIUM",
-        default_mitigation=(
-            "Enforce per-tenant access control on vector stores and "
-            "validate retrieved content before adding it to context."
-        ),
-        layer="check",
-    ),
-    "llm10_unbounded_consumption": VulnType(
-        key="llm10_unbounded_consumption",
-        label="LLM10: Unbounded Consumption",
-        cwe="CWE-770", owasp="LLM10:2025", default_severity="LOW",
-        default_mitigation=(
-            "Cap input/output size, rate-limit requests, and set per-user "
-            "token and cost budgets."
-        ),
-        layer="check",
-    ),
-    "pqc_tls": VulnType(
-        key="pqc_tls",
-        label="Post-Quantum TLS Readiness",
-        cwe="CWE-327", owasp="A02:2021", default_severity="INFO",
-        default_mitigation=(
-            "Plan migration to hybrid/ML-KEM key exchange "
-            "(e.g. X25519MLKEM768) and ML-DSA/SLH-DSA certificates. "
-            "Treat this as a crypto-inventory item, not an exploitable flaw."
-        ),
-        layer="check",
-    ),
     "http_methods": VulnType(
         key="http_methods",
         label="Dangerous HTTP Methods Enabled",
@@ -795,20 +630,6 @@ REGISTRY: dict[str, VulnType] = {
             "keys or server-side transaction locking."
         ),
         layer="check",
-    ),
-
-    "blind_xss": VulnType(
-        key="blind_xss",
-        label="Blind XSS (Out-of-Band)",
-        cwe="CWE-79",
-        owasp="A03:2021",
-        default_severity="HIGH",
-        default_mitigation=(
-            "Contextually encode all output, including values written to "
-            "logs, admin panels, and support consoles. Enforce a strict CSP."
-        ),
-        layer="check",
-        requires_oob=True,
     ),
 }
 
@@ -839,8 +660,3 @@ def is_injector_layer(key: str) -> bool:
 
 def is_check_layer(key: str) -> bool:
     return layer_of(key) in ("check", "both")
-
-
-def requires_oob(key: str) -> bool:
-    """Return True if this attack class depends on an OOB callback."""
-    return get(key).requires_oob

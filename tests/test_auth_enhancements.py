@@ -69,13 +69,13 @@ def test_exact_html_name_still_wins():
     assert sel == '[name="txtUser"]'
 
 
-def test_trial_worker_is_always_unauthenticated(monkeypatch):
+def test_community_worker_uses_no_default_auth_config(monkeypatch):
     import cloud.worker.scanner_runner as sr
 
     monkeypatch.setattr(
         sr, "get_settings",
         lambda: SimpleNamespace(
-            scanner_mode="trial",
+            scanner_mode="community",
             auth_config_path="/etc/fusen/auth.yaml",
         ),
     )

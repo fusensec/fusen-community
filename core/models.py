@@ -81,18 +81,6 @@ class Finding:
     exploitation_steps: List[str] = field(default_factory=list)
     timing_baseline_ms: Optional[int] = None
     timing_payload_ms: Optional[int] = None
-    # --- OOB (out-of-band) confirmation -----------------------------
-    # Populated by the OOB correlator. ``oob_correlation_id`` is the
-    # unique identifier embedded in the injected payload, used to
-    # match an incoming callback back to this finding. Do NOT reuse
-    # ``correlation_id`` (that field is SAST↔DAST matching).
-    oob_correlation_id: Optional[str] = None
-    oob_interactions: List[Dict[str, Any]] = field(
-        default_factory=list
-    )
-    # One of "pending", "confirmed", "no_callback", "error", or "".
-    oob_poll_status: str = ""
-
     # --- Dedup / correlation -----------------------------------------
     correlation_id: Optional[str] = None
     related_rule_ids: List[str] = field(default_factory=list)
@@ -164,21 +152,6 @@ class ScanSummary:
     waf_probed: bool = False
     waf_detected: bool = False
     waf_name: str = ""
-
-    # --- OOB collaborator state --------------------------------------
-    # ``oob_poller_status`` records what actually happened, so the
-    # report can distinguish "polled, no callback" from "never polled":
-    #   "ok"              polled and every correlation resolved/expired
-    #   "no_probes"       collaborator was usable, nothing to poll
-    #   "unavailable"     probe failed; OOB disabled for this scan
-    #   "failed"          poller raised during the callback check
-    #   "not_configured"  OOB disabled in config
-    oob_poller_status: str = ""
-    oob_configured: bool = False
-    oob_confirmed_count: int = 0
-    oob_dns_only_count: int = 0
-    oob_pending_count: int = 0
-    # -----------------------------------------------------------------
 
     # --- Tech stack detection (NEW) ----------------------------------
     # Populated by DastScanner.scan() when tech detection succeeds.

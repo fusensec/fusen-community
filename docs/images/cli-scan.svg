@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="420" viewBox="0 0 980 420">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#0b1220"/><stop offset="100%" stop-color="#111827"/></linearGradient>
+    <linearGradient id="bar" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#06b6d4"/><stop offset="100%" stop-color="#22c55e"/></linearGradient>
+  </defs>
+  <rect width="980" height="420" rx="14" fill="url(#bg)"/>
+  <rect x="0" y="0" width="980" height="40" rx="14" fill="#1f2937"/>
+  <rect x="0" y="26" width="980" height="14" fill="#1f2937"/>
+  <circle cx="20" cy="20" r="7" fill="#ef4444"/><circle cx="40" cy="20" r="7" fill="#f59e0b"/><circle cx="60" cy="20" r="7" fill="#22c55e"/>
+  <text x="490" y="25" font-family="monospace" font-size="13" fill="#9ca3af" text-anchor="middle">fusen scan — community</text>
+  <g font-family="monospace" font-size="14">
+    <text x="28" y="78" fill="#22d3ee">$</text><text x="46" y="78" fill="#e5e7eb">fusen scan --target https://demo.example.com --profile normal</text>
+    <text x="28" y="110" fill="#60a5fa">[INFO]</text><text x="90" y="110" fill="#d1d5db">Loading profile: normal (SAST + DAST + SCA + Secrets)</text>
+    <text x="28" y="134" fill="#60a5fa">[INFO]</text><text x="90" y="134" fill="#d1d5db">SAST: Semgrep rules loaded (universal + language packs)</text>
+    <text x="28" y="158" fill="#60a5fa">[INFO]</text><text x="90" y="158" fill="#d1d5db">DAST: crawling target ... 24 endpoints discovered</text>
+    <text x="28" y="182" fill="#a78bfa">[SCAN]</text><text x="90" y="182" fill="#d1d5db">Running injection, auth, headers, TLS checks ...</text>
+    <text x="28" y="214" fill="#22c55e">[DONE]</text><text x="90" y="214" fill="#e5e7eb">Scan complete in 3m 42s</text>
+    <text x="28" y="250" fill="#f9fafb">Findings:</text>
+    <text x="52" y="276" fill="#ef4444">● HIGH    2</text><text x="200" y="276" fill="#9ca3af">SQL injection (confirmed, PoC screenshot)</text>
+    <text x="52" y="300" fill="#f59e0b">● MEDIUM  4</text><text x="200" y="300" fill="#9ca3af">Missing security headers, weak cookie flags</text>
+    <text x="52" y="324" fill="#38bdf8">● LOW     3</text><text x="200" y="324" fill="#9ca3af">Informational TLS / config observations</text>
+    <text x="52" y="348" fill="#22c55e">● INFO    5</text><text x="200" y="348" fill="#9ca3af">Inventory &amp; technology fingerprint</text>
+    <text x="28" y="384" fill="#22d3ee">Report:</text><text x="100" y="384" fill="#e5e7eb">reports/fusen-report-2026-12-16.pdf  (+ JSON, SARIF)</text>
+  </g>
+  <rect x="700" y="250" width="240" height="120" rx="10" fill="#111827" stroke="#334155"/>
+  <text x="820" y="275" font-family="monospace" font-size="12" fill="#9ca3af" text-anchor="middle">severity mix</text>
+  <rect x="730" y="292" width="180" height="12" rx="6" fill="#1f2937"/>
+  <rect x="730" y="292" width="52" height="12" rx="6" fill="#ef4444"/>
+  <rect x="782" y="292" width="72" height="12" rx="0" fill="#f59e0b"/>
+  <rect x="854" y="292" width="30" height="12" rx="0" fill="#38bdf8"/>
+  <rect x="884" y="292" width="26" height="12" rx="6" fill="#22c55e"/>
+  <text x="730" y="332" font-family="monospace" font-size="11" fill="#ef4444">HIGH 2</text>
+  <text x="790" y="332" font-family="monospace" font-size="11" fill="#f59e0b">MED 4</text>
+  <text x="845" y="332" font-family="monospace" font-size="11" fill="#38bdf8">LOW 3</text>
+  <text x="895" y="332" font-family="monospace" font-size="11" fill="#22c55e">INFO 5</text>
+</svg>

@@ -13,8 +13,22 @@ class ExtractError(Exception):
     """User-facing extraction failure."""
 
 
-_MAX_EXTRACTED_BYTES = 500 * 1024 * 1024   # 500 MB
-_MAX_FILE_COUNT = 10_000
+def _limit(name: str, default: int) -> int:
+    """Return a configured limit; 0 means unlimited."""
+    import os
+    try:
+        return max(0, int(os.environ.get(name, default)))
+    except (TypeError, ValueError):
+        return default
+
+
+# Safety limits; 0 disables the cap. SCANNER_MAX_EXTRACT_MB and
+# SCANNER_MAX_EXTRACT_FILES can be set in the worker environment.
+_MAX_EXTRACTED_MB = _limit("SCANNER_MAX_EXTRACT_MB", 500)
+_MAX_EXTRACTED_BYTES = (
+    _MAX_EXTRACTED_MB * 1024 * 1024 if _MAX_EXTRACTED_MB > 0 else 0
+)
+_MAX_FILE_COUNT = _limit("SCANNER_MAX_EXTRACT_FILES", 10_000)
 
 
 def _safe_join(base: Path, name: str) -> Path:
@@ -31,7 +45,7 @@ def _safe_join(base: Path, name: str) -> Path:
 
 
 def _check_size(total: int) -> None:
-    if total > _MAX_EXTRACTED_BYTES:
+    if _MAX_EXTRACTED_BYTES > 0 and total > _MAX_EXTRACTED_BYTES:
         raise ExtractError(
             f"Extracted archive exceeds "
             f"{_MAX_EXTRACTED_BYTES // (1024 * 1024)} MB limit."
@@ -59,7 +73,7 @@ def _extract_zip(archive_path: Path, dest: Path) -> None:
     with zipfile.ZipFile(archive_path) as zf:
         for info in zf.infolist():
             count += 1
-            if count > _MAX_FILE_COUNT:
+            if _MAX_FILE_COUNT > 0 and count > _MAX_FILE_COUNT:
                 raise ExtractError("Archive contains too many files.")
             if info.is_dir():
                 continue
@@ -81,7 +95,7 @@ def _extract_tar(archive_path: Path, dest: Path) -> None:
     with tarfile.open(archive_path, "r:*") as tf:
         for member in tf.getmembers():
             count += 1
-            if count > _MAX_FILE_COUNT:
+            if _MAX_FILE_COUNT > 0 and count > _MAX_FILE_COUNT:
                 raise ExtractError("Archive contains too many files.")
             if member.issym() or member.islnk():
                 logger.debug("Skipping link: %s", member.name)

@@ -1,19 +1,15 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { getTrial, listScans, queueStatus } from "../lib/api";
+import { extractError, dashboardSummary, listOrganizations, listScans, queueStatus } from "../lib/api";
 import { fmtDate, fmtDuration } from "../lib/utils";
 import { scanSource, truncateSource } from "../lib/scanDisplay";
 import StatusBadge from "../components/StatusBadge";
+import { Bars, DonutChart, RiskGauge, StackedBar, countBy, toSlices } from "../components/Charts";
 import { SkeletonKpis, SkeletonTable } from "../components/Skeleton";
 import { useAuth } from "../lib/auth";
 
 export default function Dashboard() {
   const { user } = useAuth();
-  const { data: trial, isLoading: trialLoading } = useQuery({
-    queryKey: ["trial"],
-    queryFn: getTrial,
-    refetchInterval: 15_000,
-  });
   const { data: scans, isLoading: scansLoading } = useQuery({
     queryKey: ["scans", "recent"],
     queryFn: () => listScans(5, 0),
@@ -25,6 +21,18 @@ export default function Dashboard() {
     refetchInterval: 5_000,
   });
 
+  const { data: summary, error: summaryError } = useQuery({
+    queryKey: ["dashboard-summary"],
+    queryFn: () => dashboardSummary(),
+    refetchInterval: 15_000,
+  });
+
+  const { data: orgs } = useQuery({
+    queryKey: ["organizations"],
+    queryFn: listOrganizations,
+    refetchInterval: 30_000,
+  });
+
   return (
     <div className="space-y-6">
       <div>
@@ -32,29 +40,101 @@ export default function Dashboard() {
           Welcome back{user?.full_name ? `, ${user.full_name}` : ""}
         </h1>
         <p className="text-slate-400 text-sm mt-1">
-          Overview of your trial and recent scans.
+          Overview of your scans and queue.
         </p>
       </div>
 
-      {trialLoading ? (
-        <SkeletonKpis count={4} />
-      ) : trial ? (
-        <div className="grid md:grid-cols-4 gap-4">
-          <Kpi label="Days remaining" value={String(trial.days_remaining)} />
-          <Kpi
-            label="SAST used"
-            value={`${trial.sast_scans_used} / ${trial.limits.max_sast_scans}`}
+      <div className="grid md:grid-cols-6 gap-4">
+        <Kpi label="Risk score" value={summary ? `${summary.risk_score}/100` : "-"} />
+        <Kpi label="Open findings" value={summary ? String(summary.open_findings) : "-"} />
+        <Kpi label="Critical" value={summary ? String(summary.by_severity?.CRITICAL ?? 0) : "-"} />
+        <Kpi
+          label="Queue"
+          value={queue ? `${queue.queue_length} waiting` : "-"}
+        />
+        <Kpi
+          label="Workers"
+          value={queue ? String(queue.workers_alive ?? "-") : "-"}
+        />
+      </div>
+
+
+      <div className="grid md:grid-cols-2 xl:grid-cols-4 gap-4">
+        <div className="card">
+          <h2 className="text-lg font-semibold text-white mb-3">Risk score</h2>
+          <RiskGauge value={summary?.risk_score ?? 0} />
+        </div>
+        <div className="card">
+          <h2 className="text-lg font-semibold text-white mb-3">Findings by severity</h2>
+          <DonutChart
+            data={toSlices(summary?.by_severity, {
+              CRITICAL: "Critical", HIGH: "High", MEDIUM: "Medium",
+              LOW: "Low", INFO: "Info", UNKNOWN: "Unknown",
+            })}
+            centerLabel="findings"
           />
-          <Kpi
-            label="DAST used"
-            value={`${trial.dast_scans_used} / ${trial.limits.max_dast_scans}`}
-          />
-          <Kpi
-            label="Queue"
-            value={queue ? `${queue.queue_length} waiting` : "-"}
+          <div className="mt-4">
+            <StackedBar data={toSlices(summary?.by_severity, {
+              CRITICAL: "Critical", HIGH: "High", MEDIUM: "Medium",
+              LOW: "Low", INFO: "Info", UNKNOWN: "Unknown",
+            })} />
+          </div>
+        </div>
+        <div className="card">
+          <h2 className="text-lg font-semibold text-white mb-3">Findings by source</h2>
+          <Bars data={toSlices(summary?.by_source)} />
+        </div>
+        <div className="card">
+          <h2 className="text-lg font-semibold text-white mb-3">Resolution status</h2>
+          <DonutChart
+            data={toSlices(summary?.by_status, {
+              OPEN: "Open", RESOLVED: "Resolved", FALSE_POSITIVE: "False positive",
+            })}
+            centerLabel="findings"
           />
         </div>
-      ) : null}
+      </div>
+
+      <div className="grid md:grid-cols-2 gap-4">
+        <div className="card">
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="text-lg font-semibold text-white">Risk by organisation</h2>
+            <Link to="/repositories" className="text-sky-400 text-xs hover:underline">Repositories</Link>
+          </div>
+          <Bars data={(summary?.organizations || []).map((o) => ({
+            label: o.name,
+            value: o.risk_score,
+            color: o.risk_score >= 60 ? "#ef4444" : o.risk_score >= 30 ? "#f59e0b" : "#22c55e",
+          }))} />
+          <div className="mt-3 text-xs">
+            <Link to="/findings" className="text-sky-400 hover:underline">
+              Open vulnerabilities dashboard &rarr;
+            </Link>
+          </div>
+        </div>
+        <div className="card">
+          <h2 className="text-lg font-semibold text-white mb-3">Recent scans by type</h2>
+          <Bars data={toSlices(countBy(scans?.items || []))} />
+          <p className="mt-3 text-xs text-slate-500">
+            Scan counts from the 5 most recent scans shown below.
+          </p>
+        </div>
+      </div>
+
+
+      {/* Community: one default organisation, read-only */}
+      <div className="card">
+        <h2 className="text-lg font-semibold text-white mb-3">Organisation</h2>
+        <p className="text-sm text-slate-300">
+          {orgs && orgs.length > 0
+            ? orgs[0].name
+            : "Created from your email domain on first use."}
+        </p>
+        <p className="text-xs text-slate-500 mt-1">
+          Community uses one default organisation. Adding or deleting
+          organisations requires Enterprise or Trial.
+        </p>
+      </div>
 
       <div className="card">
         <div className="flex items-center justify-between mb-4">

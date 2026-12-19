@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="460" viewBox="0 0 980 460">
+  <defs>
+    <linearGradient id="bg2" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#0f172a"/><stop offset="100%" stop-color="#111827"/></linearGradient>
+  </defs>
+  <rect width="980" height="460" rx="14" fill="url(#bg2)"/>
+  <rect x="0" y="0" width="980" height="44" rx="14" fill="#111827"/>
+  <rect x="0" y="28" width="980" height="16" fill="#111827"/>
+  <circle cx="22" cy="22" r="7" fill="#ef4444"/><circle cx="42" cy="22" r="7" fill="#f59e0b"/><circle cx="62" cy="22" r="7" fill="#22c55e"/>
+  <text x="120" y="27" font-family="Arial,sans-serif" font-size="14" fill="#e5e7eb" font-weight="700">Fusen</text>
+  <text x="180" y="27" font-family="Arial,sans-serif" font-size="12" fill="#38bdf8">Dashboard</text>
+  <text x="260" y="27" font-family="Arial,sans-serif" font-size="12" fill="#9ca3af">Scans</text>
+  <text x="320" y="27" font-family="Arial,sans-serif" font-size="12" fill="#9ca3af">Docs</text>
+  <g font-family="Arial,sans-serif">
+    <rect x="28" y="70" width="210" height="90" rx="10" fill="#0b1220" stroke="#1f2937"/>
+    <text x="48" y="98" font-size="12" fill="#9ca3af">Total scans</text><text x="48" y="138" font-size="30" fill="#f9fafb" font-weight="700">24</text>
+    <rect x="258" y="70" width="210" height="90" rx="10" fill="#0b1220" stroke="#1f2937"/>
+    <text x="278" y="98" font-size="12" fill="#9ca3af">Open findings</text><text x="278" y="138" font-size="30" fill="#f59e0b" font-weight="700">14</text>
+    <rect x="488" y="70" width="210" height="90" rx="10" fill="#0b1220" stroke="#1f2937"/>
+    <text x="508" y="98" font-size="12" fill="#9ca3af">Confirmed (PoC)</text><text x="508" y="138" font-size="30" fill="#ef4444" font-weight="700">3</text>
+    <rect x="718" y="70" width="234" height="90" rx="10" fill="#0b1220" stroke="#1f2937"/>
+    <text x="738" y="98" font-size="12" fill="#9ca3af">Correlated SAST+DAST</text><text x="738" y="138" font-size="30" fill="#22c55e" font-weight="700">5</text>
+    <rect x="28" y="182" width="600" height="250" rx="10" fill="#0b1220" stroke="#1f2937"/>
+    <text x="48" y="210" font-size="14" fill="#e5e7eb" font-weight="700">Recent findings</text>
+    <text x="48" y="240" font-size="12" fill="#9ca3af">Severity</text><text x="140" y="240" font-size="12" fill="#9ca3af">Finding</text><text x="430" y="240" font-size="12" fill="#9ca3af">Status</text><text x="540" y="240" font-size="12" fill="#9ca3af">Source</text>
+    <line x1="48" y1="250" x2="600" y2="250" stroke="#1f2937"/>
+    <rect x="48" y="262" width="54" height="20" rx="6" fill="#7f1d1d"/><text x="60" y="276" font-size="11" fill="#fca5a5">HIGH</text>
+    <text x="140" y="277" font-size="12" fill="#e5e7eb">SQL injection in /api/login</text><rect x="430" y="262" width="78" height="20" rx="6" fill="#14532d"/><text x="440" y="276" font-size="11" fill="#86efac">Confirmed</text><text x="540" y="277" font-size="12" fill="#93c5fd">DAST</text>
+    <rect x="48" y="294" width="54" height="20" rx="6" fill="#7f1d1d"/><text x="60" y="308" font-size="11" fill="#fca5a5">HIGH</text>
+    <text x="140" y="309" font-size="12" fill="#e5e7eb">Hardcoded secret in config.py</text><rect x="430" y="294" width="78" height="20" rx="6" fill="#78350f"/><text x="442" y="308" font-size="11" fill="#fcd34d">Needs review</text><text x="540" y="309" font-size="12" fill="#c4b5fd">SAST</text>
+    <rect x="48" y="326" width="64" height="20" rx="6" fill="#78350f"/><text x="56" y="340" font-size="11" fill="#fcd34d">MEDIUM</text>
+    <text x="140" y="341" font-size="12" fill="#e5e7eb">Missing Content-Security-Policy</text><rect x="430" y="326" width="78" height="20" rx="6" fill="#14532d"/><text x="440" y="340" font-size="11" fill="#86efac">Confirmed</text><text x="540" y="341" font-size="12" fill="#93c5fd">DAST</text>
+    <rect x="48" y="358" width="64" height="20" rx="6" fill="#78350f"/><text x="56" y="372" font-size="11" fill="#fcd34d">MEDIUM</text>
+    <text x="140" y="373" font-size="12" fill="#e5e7eb">Vulnerable dependency (CVE)</text><rect x="430" y="358" width="78" height="20" rx="6" fill="#1e3a5f"/><text x="448" y="372" font-size="11" fill="#93c5fd">Open</text><text x="540" y="373" font-size="12" fill="#67e8f9">SCA</text>
+    <rect x="48" y="390" width="40" height="20" rx="6" fill="#164e63"/><text x="56" y="404" font-size="11" fill="#67e8f9">LOW</text>
+    <text x="140" y="405" font-size="12" fill="#e5e7eb">Cookie without SameSite flag</text><rect x="430" y="390" width="78" height="20" rx="6" fill="#14532d"/><text x="440" y="404" font-size="11" fill="#86efac">Confirmed</text><text x="540" y="405" font-size="12" fill="#93c5fd">DAST</text>
+    <rect x="648" y="182" width="304" height="250" rx="10" fill="#0b1220" stroke="#1f2937"/>
+    <text x="668" y="210" font-size="14" fill="#e5e7eb" font-weight="700">Proof attached</text>
+    <rect x="668" y="228" width="264" height="120" rx="8" fill="#020617" stroke="#334155"/>
+    <text x="800" y="270" font-family="monospace" font-size="11" fill="#64748b" text-anchor="middle">[ PoC screenshot ]</text>
+    <text x="800" y="292" font-family="monospace" font-size="11" fill="#ef4444" text-anchor="middle">POST /api/login  id=1' OR '1'='1</text>
+    <text x="800" y="314" font-family="monospace" font-size="11" fill="#22c55e" text-anchor="middle">HTTP 200  {"token":"..."}</text>
+    <text x="668" y="378" font-size="12" fill="#9ca3af">Evidence: request/response + screenshot</text>
+    <text x="668" y="400" font-size="12" fill="#9ca3af">AI triage: exploitability confirmed</text>
+    <text x="668" y="422" font-size="12" fill="#22c55e">Export: PDF / JSON / SARIF</text>
+  </g>
+</svg>

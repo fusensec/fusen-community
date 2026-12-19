@@ -18,12 +18,6 @@ For each endpoint:
      range and diff the responses. Different content with the same
      shape is an IDOR candidate.
 
-OOB dispatch
-------------
-When ``config.oob.enabled`` is True, each candidate for a class
-that supports OOB (blind SSRF, blind XXE, blind SQLi, Log4Shell)
-also produces an OOB payload in addition to the in-band one.
-
 WAF-aware payloads
 ------------------
 When a WAF is detected (``config.waf_evasion.detected_waf``), the
@@ -51,7 +45,6 @@ from dast.injectors.field_classifier import FieldSignal, classify_field
 from dast.injectors.payloads import build_payload_set
 from dast.injectors.vuln_types import get as get_vuln_type
 from dast.injectors.waf_context import detected_waf
-from dast.oob.payloads import all_payloads_for_class, supports_oob
 
 from shared.verdict_policy import severity_for
 
@@ -71,15 +64,6 @@ _ID_LIKE = re.compile(
 )
 
 
-_OOB_CLASSES_FOR_REST = frozenset({
-    "blind_ssrf",
-    "blind_rce",
-    "blind_sqli",
-    "blind_xxe",
-    "log4shell",
-})
-
-
 def _fallback_candidates(schema_type: str) -> list[FieldSignal]:
     t = (schema_type or "string").lower()
     if t in ("integer", "number"):
@@ -97,19 +81,6 @@ def _is_xml_content_type(ctype: str) -> bool:
     return "xml" in (ctype or "").lower()
 
 
-def _extract_oob_domain(correlator) -> str:
-    if correlator is None:
-        return ""
-    try:
-        host = correlator.client.oob_host("PLACEHOLDER")
-        parts = host.split(".")
-        if len(parts) >= 2:
-            return ".".join(parts[1:])
-    except Exception:
-        pass
-    return ""
-
-
 class OpenAPIWalker:
     """Enumerate a spec's endpoints and inject payloads."""
 
@@ -118,20 +89,12 @@ class OpenAPIWalker:
         spec,
         config,
         confirmer,
-        oob_correlator=None,
     ) -> None:
         self.spec = spec
         self.config = config
         self.confirmer = confirmer
-        self.oob_correlator = oob_correlator
         self._endpoints_scanned = 0
         self._params_tested = 0
-
-    def _oob_enabled(self) -> bool:
-        if self.oob_correlator is None:
-            return False
-        oob_cfg = getattr(self.config, "oob", None)
-        return oob_cfg is not None and bool(oob_cfg.enabled)
 
     async def run(self, context: BrowserContext) -> list[Finding]:
         findings: list[Finding] = []
@@ -288,9 +251,7 @@ class OpenAPIWalker:
                 continue
             # Respect the scanner-wide cap so OpenAPI testing tries
             # the same number of payloads per parameter as the DOM
-            # injector. On a WAF'd target the front of the list is
-            # now the vendored WAF-specific bucket, so a small cap
-            # still hits the highest-value payloads.
+            # injector.
             cap = int(getattr(
                 self.config, "max_payloads_per_input",
                 _MAX_PAYLOADS_PER_PARAM,
@@ -308,113 +269,6 @@ class OpenAPIWalker:
                         endpoint, param, vtype, payload, result,
                     ))
                     break
-
-        if self._oob_enabled():
-            out.extend(await self._test_param_oob(
-                context, endpoint, param, candidates,
-                baseline_url, baseline_body,
-            ))
-
-        return out
-
-    async def _test_param_oob(
-        self, context, endpoint, param, candidates,
-        baseline_url, baseline_body,
-    ) -> list[Finding]:
-        out: list[Finding] = []
-        oob_domain = _extract_oob_domain(self.oob_correlator)
-        if not oob_domain:
-            logger.debug(
-                "OOB enabled but cannot derive domain; skipping OOB "
-                "for %s %s param=%s",
-                endpoint.method, endpoint.path, param.name,
-            )
-            return out
-
-        scan_id = getattr(self.config, "_scan_id", "") or "unknown"
-
-        oob_classes: list[str] = [
-            c.vuln_type for c in candidates
-            if c.vuln_type in _OOB_CLASSES_FOR_REST
-        ]
-        if (
-            not oob_classes
-            and (param.schema_type or "string").lower() in ("string", "")
-        ):
-            oob_classes = ["blind_ssrf", "blind_rce"]
-
-        for vtype in oob_classes:
-            if not supports_oob(vtype):
-                continue
-            vt = get_vuln_type(vtype)
-
-            finding = Finding(
-                source=FindingSource.DAST.value,
-                rule_id=f"DAST:{vtype.upper()}-CONFIRMED",
-                category=vt.label,
-                url=self.spec.base_url.rstrip("/") + "/"
-                + endpoint.path.lstrip("/"),
-                field_name=param.name,
-                severity=vt.default_severity,
-                confidence="LOW",
-                confidence_score=0,
-                cwe=[vt.cwe],
-                owasp=[vt.owasp],
-                description=(
-                    f"OOB payload submitted to '{param.name}' "
-                    f"({param.location}). Awaiting callback."
-                ),
-                evidence=(
-                    f"{endpoint.method} {endpoint.path} — "
-                    f"parameter '{param.name}' ({param.location})"
-                ),
-                evidence_type=EvidenceType.OOB.value,
-                mitigation=vt.default_mitigation,
-                verdict="UNCERTAIN",
-                affected_urls=[finding_url(self.spec, endpoint)],
-            )
-            correlation_id = self.oob_correlator.register_injection(
-                finding, scan_id, vuln_class=vtype,
-            )
-            payloads = all_payloads_for_class(
-                vtype, correlation_id, oob_domain,
-            )
-            if not payloads:
-                continue
-            payload = payloads[0]
-
-            try:
-                if param.location in ("path", "query"):
-                    url = self._build_url(endpoint, {param.name: payload})
-                    body = baseline_body
-                elif vtype == "blind_xxe":
-                    url = baseline_url
-                    body = payload
-                else:
-                    url = baseline_url
-                    body = self._build_body(
-                        endpoint, {param.name: payload},
-                    )
-
-                await self._send(context, endpoint, url, body)
-            except Exception as e:
-                logger.debug(
-                    "OOB payload attempt failed for %s %s: %s",
-                    endpoint.method, endpoint.path, e,
-                )
-                continue
-
-            finding.payload = payload
-            finding.evidence = (
-                f"{endpoint.method} {endpoint.path} — "
-                f"parameter '{param.name}' ({param.location})\n"
-                f"Payload: {payload[:200]}"
-            )
-            out.append(finding)
-            logger.info(
-                "OOB: submitted %s to %s %s param=%s",
-                vtype, endpoint.method, endpoint.path, param.name,
-            )
 
         return out
 
@@ -668,9 +522,6 @@ class OpenAPIWalker:
             vt.default_severity,
             evidence_type=result.evidence_type,
             confidence_score=result.confidence,
-            oob_confirmed=bool(
-                result.confirmed and result.evidence_type == "oob"
-            ),
             settings=self.config,
         )
         full_url = (

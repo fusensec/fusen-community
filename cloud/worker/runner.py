@@ -7,7 +7,7 @@ rendered into the PDF, and then discarded — so the admin UI,
 analytics, and any future stack-aware triage could not see what
 the scanner had found.
 
-Everything else — quota restore on failure, finding persistence,
+Everything else — finding persistence,
 report upload, correlation, and cleanup — is unchanged.
 """
 from __future__ import annotations
@@ -26,7 +26,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from cloud.db.enums import ScanStatus, ScanType, SourceType
 from cloud.db.models.finding import Finding as FindingModel
 from cloud.db.models.scan import Scan
-from cloud.db.models.trial import Trial
 from cloud.db.session import get_session_factory, init_engine
 from cloud.services.queue_service import record_duration
 from cloud.services import report_service, storage_service
@@ -40,10 +39,64 @@ from shared.severity import reconcile_severity
 logger = logging.getLogger(__name__)
 
 
+def _upload_poc_screenshot(
+    scan_id: str, finding_id: str, b64_data: str,
+) -> str | None:
+    """Upload a PoC screenshot (PNG) to report storage; return its key."""
+    if not b64_data:
+        return None
+    try:
+        import base64
+        import io
+        from cloud.settings import get_settings
+
+        raw = base64.b64decode(b64_data, validate=False)
+        if not raw or len(raw) < 3000:
+            return None
+        if not raw.startswith(b"\x89PNG\r\n\x1a\n"):
+            return None
+
+        key = f"scans/{scan_id}/poc/{finding_id}.png"
+        storage_service.upload_fileobj(
+            io.BytesIO(raw), key,
+            bucket=get_settings().s3_bucket_reports,
+            content_type="image/png",
+        )
+        logger.debug(
+            "PoC screenshot uploaded: %s (%d bytes)",
+            key, len(raw),
+        )
+        return key
+    except Exception as e:
+        logger.debug("PoC screenshot upload failed: %s", e)
+        return None
+
+
 async def _progress(factory, scan_id, stage, current, total=100, msg=""):
     async with factory() as db:
         await set_progress(db, scan_id, stage, current, total, msg)
         await db.commit()
+
+
+def _strip_worker_prefix(path, work: Path):
+    """Return a finding path relative to the worker's extracted source.
+
+    Findings may contain the absolute temp working directory; strip it
+    so stored/displayed paths are portable across workers and scans.
+    """
+    if not path:
+        return path
+    p = str(path).replace("\\", "/")
+    src_root = (work / "src").as_posix()
+    if p.startswith(src_root + "/"):
+        return p[len(src_root) + 1:]
+    if p == src_root:
+        return ""
+    marker = "/src/"
+    idx = p.find(marker)
+    if idx >= 0 and "/tmp/scan-" in p[:idx]:
+        return p[idx + 1:]
+    return p
 
 
 async def execute_scan(scan_id: str) -> None:
@@ -113,34 +166,6 @@ async def execute_scan(scan_id: str) -> None:
                 )
             )
 
-            if result.rowcount > 0:
-                try:
-                    trial = (
-                        await db.execute(
-                            select(Trial).where(
-                                Trial.id == scan.trial_id
-                            )
-                        )
-                    ).scalar_one_or_none()
-                    if trial is not None:
-                        field = _COUNTER_FIELD.get(scan.type.value)
-                        if field:
-                            current = getattr(trial, field, 0) or 0
-                            if current > 0:
-                                setattr(trial, field, current - 1)
-                                logger.info(
-                                    "Quota restored for failed scan %s "
-                                    "(%s: %d -> %d) — reason: %s",
-                                    scan.id, field,
-                                    current, current - 1,
-                                    error_msg[:80],
-                                )
-                except Exception as e:
-                    logger.warning(
-                        "Quota restore failed for scan %s: %s",
-                        scan.id, e,
-                    )
-
             await set_progress(db, scan.id, "Failed", 0, 100, error_msg)
             await db.commit()
 
@@ -171,9 +196,13 @@ async def execute_scan(scan_id: str) -> None:
             return
 
         await _persist_findings(db, scan, summary, work)
+        await _reconcile_with_previous(db, scan, summary)
         await db.commit()
 
-    if summary is not None:
+    # Correlation pairs SAST/SCA/secrets findings with DAST findings;
+    # single-engine scans (including DAST-only and SAST-only) cannot
+    # produce a match, so skip the stage and its extra LLM health check.
+    if summary is not None and scan.type == ScanType.COMBINED:
         await _progress(factory, scan.id, "Correlating", 92, 100, "")
         try:
             from cloud.services.correlation_service import CorrelationService
@@ -302,6 +331,17 @@ async def execute_scan(scan_id: str) -> None:
                  if p.name.startswith("dast_report_")),
                 None,
             )
+            # Image scans write report-image.pdf / .json / .sarif.
+            image_pdf = next(
+                (p for p in all_pdfs
+                 if p.name.startswith("report-image")),
+                None,
+            )
+            image_json = next(
+                (p for p in all_jsons
+                 if p.name.startswith("report-image")),
+                None,
+            )
             sast_json = next(
                 (p for p in all_jsons
                  if p.name.startswith("sast_report_")),
@@ -341,8 +381,19 @@ async def execute_scan(scan_id: str) -> None:
                     f"reports/{scan.id}/report.sarif",
                 )
 
-            pdf_key = dast_pdf_key or sast_pdf_key
-            json_key = dast_json_key or sast_json_key
+            if image_pdf is not None:
+                pdf_key = report_service.upload_report(
+                    image_pdf,
+                    f"reports/{scan.id}/report-image.pdf",
+                )
+            if image_json is not None:
+                json_key = report_service.upload_report(
+                    image_json,
+                    f"reports/{scan.id}/report-image.json",
+                )
+
+            pdf_key = dast_pdf_key or sast_pdf_key or pdf_key
+            json_key = dast_json_key or sast_json_key or json_key
 
             if corr_pdf.exists():
                 corr_key = report_service.upload_report(
@@ -406,7 +457,11 @@ async def _run_upload(scan: Scan, work: Path, progress_cb=None):
     original_name = original_name.replace("\\", "/").split("/")[-1] or "source.zip"
 
     archive_path = work / original_name
-    data = storage_service.download_bytes(scan.source_ref)
+    ref = scan.source_ref or ""
+    if ref.startswith("/") and Path(ref).is_file():
+        data = Path(ref).read_bytes()
+    else:
+        data = storage_service.download_bytes(ref)
     archive_path.write_bytes(data)
 
     extracted = work / "src"
@@ -426,13 +481,25 @@ async def _run_upload(scan: Scan, work: Path, progress_cb=None):
             scan_id=scan_id_str,
             scan_config=scan.scan_config,
         )
+    if scan.type == ScanType.IAC:
+        return await scanner_runner.run_iac(
+            extracted, reports,
+            progress_cb=progress_cb,
+            display_name=original_name,
+        )
     if scan.type in (
         ScanType.SAST, ScanType.SCA, ScanType.SECRETS, ScanType.COMBINED,
     ):
+        only = None
+        if scan.type == ScanType.SCA:
+            only = "sca"
+        elif scan.type == ScanType.SECRETS:
+            only = "secrets"
         return await scanner_runner.run_sast(
             extracted, reports,
             progress_cb=progress_cb,
             display_name=original_name,
+            only=only,
         )
     raise RuntimeError(f"Unsupported scan type: {scan.type}")
 
@@ -450,6 +517,11 @@ async def _run_url(scan: Scan, work: Path, progress_cb=None):
 
     scan_id_str = str(scan.id)
 
+    if scan.type == ScanType.IMAGE:
+        return await scanner_runner.run_image(
+            url, reports, progress_cb=progress_cb,
+            scan_id=scan_id_str, scan_config=scan.scan_config,
+        )
     if scan.type == ScanType.DAST:
         return await scanner_runner.run_dast(
             url, reports,
@@ -475,6 +547,78 @@ async def _get_scan(db: AsyncSession, scan_id: str) -> Scan | None:
     return (await db.execute(select(Scan).where(Scan.id == uid))).scalar_one_or_none()
 
 
+def _finding_key(f) -> tuple:
+    """Stable identity for matching a finding across two scans."""
+    source = str(getattr(f, "source", "") or "").upper()
+    rule = str(getattr(f, "rule_id", "") or "")
+    if source == "DAST":
+        return (
+            source, rule,
+            str(getattr(f, "url", "") or ""),
+            str(getattr(f, "field_name", "") or ""),
+        )
+    return (
+        source, rule,
+        str(getattr(f, "file_path", "") or ""),
+        int(getattr(f, "start_line", 0) or 0),
+    )
+
+
+async def _reconcile_with_previous(db, scan, summary) -> tuple[int, int]:
+    """Auto-resolve findings fixed since the previous scan of the same repo."""
+    from datetime import datetime, timezone
+    from sqlalchemy import update
+
+    if not getattr(scan, "repo_name", None):
+        return 0, 0
+    prev = (await db.execute(
+        select(Scan)
+        .where(
+            Scan.repo_name == scan.repo_name,
+            Scan.id != scan.id,
+            Scan.user_id == scan.user_id,
+            Scan.status == ScanStatus.COMPLETED,
+        )
+        .order_by(Scan.created_at.desc())
+        .limit(1)
+    )).scalar_one_or_none()
+    if prev is None:
+        return 0, 0
+
+    current_rows = list((await db.execute(
+        select(FindingModel).where(FindingModel.scan_id == scan.id)
+    )).scalars().all())
+    current_keys = {_finding_key(f) for f in current_rows}
+    previous_keys: set[tuple] = set()
+    for f in (await db.execute(
+        select(FindingModel).where(
+            FindingModel.scan_id == prev.id,
+            FindingModel.status == "OPEN",
+        )
+    )).scalars().all():
+        key = _finding_key(f)
+        previous_keys.add(key)
+        if key not in current_keys:
+            f.status = "RESOLVED"
+            f.resolved_at = datetime.now(timezone.utc)
+            f.resolution_note = f"Fixed in scan {scan.id}"
+            f.accept_reason = ""
+            f.accepted_until = None
+            f.accepted_by = None
+
+    new_count = sum(
+        1 for f in current_rows if _finding_key(f) not in previous_keys
+    )
+    fixed_count = sum(
+        1 for key in previous_keys if key not in current_keys
+    )
+    if summary is not None:
+        summary.new_findings = new_count
+        summary.fixed_findings = fixed_count
+        summary.previous_scan_id = str(prev.id)
+    return new_count, fixed_count
+
+
 def _build_summary_dict(summary) -> dict:
     """Serialize a ScanSummary into the JSONB ``summary`` column.
 
@@ -493,6 +637,9 @@ def _build_summary_dict(summary) -> dict:
         counts, vc, sc = {}, {}, {}
     return {
         "total_findings": getattr(summary, "total_findings", 0),
+        "new_findings": getattr(summary, "new_findings", 0),
+        "fixed_findings": getattr(summary, "fixed_findings", 0),
+        "previous_scan_id": getattr(summary, "previous_scan_id", None),
         "severity_counts": counts,
         "verdict_counts": vc,
         "source_counts": sc,
@@ -608,30 +755,16 @@ def _cleanup(work: Path) -> None:
 
 
 def _get_llm():
+    """Build the correlation LLM client with config-file model names."""
     try:
-        from shared.llm_factory import build_llm_client
         from cloud.settings import get_settings
-        s = get_settings()
-        if not s.llm_enabled:
+        if not get_settings().llm_enabled:
             return None
-        client = build_llm_client(
-            provider=s.llm_provider,
-            ollama_host=s.ollama_host,
-            ollama_model=s.llm_model,
-            openai_base_url=s.llm_base_url,
-            openai_api_key=s.llm_api_key,
-            openai_model=s.llm_model,
-            model_triage=s.llm_model_triage,
-            model_patch=s.llm_model_patch,
-            model_summary=s.llm_model_summary,
-            model_dast=s.llm_model_dast,
-            context_window=s.llm_context_window,
-            temperature=s.llm_temperature,
-            timeout=60,
-            max_retries=1,
+        client = scanner_runner._build_client(
+            scanner_runner._default_model_cfg()
         )
         ok, _ = client.health_check()
         return client if ok else None
     except Exception as e:
         logger.debug("LLM unavailable: %s", e)
-        return None
+        return Nonee

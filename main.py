@@ -4,14 +4,43 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import io
+import os
 import sys
+import time
+import zipfile
+
+import httpx
+from importlib.metadata import PackageNotFoundError, version as _pkg_version
 from pathlib import Path
 from typing import Any, Optional, Set
+
+
+def _get_version() -> str:
+    for name in ("fusen-community", "fusen", "fusen-enterprise", "fusen-trial"):
+        try:
+            return _pkg_version(name)
+        except PackageNotFoundError:
+            continue
+    return "0.1.0"
 
 from rich.console import Console
 from rich.panel import Panel
 
 from config.settings import load_sast_config, load_dast_config
+_EDITION = "community"
+
+
+def _verify_edition() -> None:
+    """Refuse to run this edition under a different SCANNER_MODE."""
+    import os
+    mode = os.environ.get("SCANNER_MODE", "").strip().lower()
+    if mode and mode != _EDITION:
+        raise RuntimeError(
+            f"This build is Fusen {_EDITION}, but SCANNER_MODE={mode!r}. "
+            f"Set SCANNER_MODE={_EDITION!r} or deploy the {mode} edition."
+        )
+
 from core.exceptions import ConfigError
 from core.logging_setup import setup_logging
 from core.progress import ProgressReporter
@@ -81,11 +110,15 @@ def _parse_fail_severity(value: str) -> str:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="securityscanner",
+        prog="fusen",
         description="Unified SAST + DAST scanner",
     )
     parser.add_argument(
-        "mode", choices=["sast", "dast", "all"],
+        "--version", action="version",
+        version=f"%(prog)s {_get_version()}",
+    )
+    parser.add_argument(
+        "mode", choices=["sast", "dast", "all", "image", "iac", "record-login"],
         help="Which scan to run",
     )
     parser.add_argument(
@@ -112,7 +145,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "-o", "--output", default=None,
-        help="Output PDF path (mode-specific)",
+        help="Output PDF path (YAML for record-login)",
     )
 
     # Report format (DAST + ALL)
@@ -311,6 +344,23 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--no-llm", action="store_true",
         help="Disable LLM enrichment entirely for both scanners.",
+    )
+    parser.add_argument(
+        "--repo-name", default=os.environ.get("FUSEN_REPO_NAME", ""),
+        help="Required repository / target name (or set FUSEN_REPO_NAME).",
+    )
+    parser.add_argument(
+        "--server", default="",
+        help="Fusen server URL, e.g. http://localhost:3000. "
+             "With --api-key the scan runs through the API and is stored in the DB.",
+    )
+    parser.add_argument(
+        "--api-key", default="",
+        help="API key (fusen_...) generated in the GUI. Requires --server.",
+    )
+    parser.add_argument(
+        "--org-id", default="",
+        help="Organisation UUID for Enterprise/Trial API scans (optional).",
     )
     parser.add_argument("-v", "--verbose", action="store_true")
     return parser
@@ -843,14 +893,428 @@ async def run_all(
     return EXIT_OK
 
 
+def run_image(args, sast_cfg) -> int:
+    """Scan a container image reference or saved image tar with Trivy."""
+    from collections import Counter
+    from datetime import datetime, timezone
+
+    from core.models import ScanSummary
+    from sast.runners.image_runner import ImageRunner
+
+    progress = ProgressReporter(verbose=args.verbose)
+    progress.banner(f"Container image scan: {args.target}")
+    if not ImageRunner.is_available():
+        console.print(
+            "[red]Trivy is required for image scanning.[/red]"
+        )
+        return EXIT_USAGE
+
+    from shared.image_ref import normalize_image_ref
+    try:
+        image_target = normalize_image_ref(args.target)
+    except ValueError as e:
+        console.print(f"[red]{e}[/red]")
+        return EXIT_USAGE
+    try:
+        findings = ImageRunner(
+            scan_timeout=int(getattr(sast_cfg, "sca_scan_timeout", 1800)),
+        ).run(image_target)
+    except Exception as e:
+        console.print(f"[red]Image scan failed:[/red] {e}")
+        return EXIT_THRESHOLD
+
+    summary = ScanSummary(
+        target=image_target,
+        scan_type="image",
+        scan_date=datetime.now(timezone.utc).isoformat(),
+        findings=findings,
+        raw_findings_count=len(findings),
+        llm_provider="none",
+    )
+    summary.recompute_counts()
+
+    orchestrator = SastOrchestrator(
+        config=sast_cfg, no_sast=True, no_sca=True, no_secrets=True,
+        enable_llm=False,
+        fail_sast_on=args.fail_sast_on,
+        progress=progress,
+    )
+    pdf_path = args.output or f"image-scan-{datetime.now(timezone.utc):%Y%m%d%H%M%S}.pdf"
+    formats = args.report_format or {"pdf"}
+    if "pdf" in formats:
+        orchestrator._write_pdf(summary, pdf_path)
+    if "json" in formats:
+        orchestrator._write_json(summary, pdf_path)
+    if getattr(args, "sarif", False):
+        orchestrator._write_sarif(summary, pdf_path)
+
+    console.print(
+        f"[bold]Image:[/bold] {args.target}\n"
+        f"[bold]Findings:[/bold] {summary.total_findings}"
+    )
+    for sev in ("CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN"):
+        if summary.severity_counts.get(sev):
+            console.print(f"  {sev}: {summary.severity_counts[sev]}")
+    threshold = getattr(args, "fail_sast_on", None)
+    if threshold and summary.total_findings:
+        from shared.severity import meets_or_exceeds
+        if any(meets_or_exceeds(f.severity, threshold) for f in findings):
+            return EXIT_THRESHOLD
+    return EXIT_OK
+
+
+SEV_RANK = {
+    "INFO": 0, "LOW": 1, "MEDIUM": 2, "HIGH": 3, "CRITICAL": 4,
+}
+
+
+def _zip_target(target: str) -> tuple[str, bytes]:
+    """Return (filename, zip bytes) for a source path."""
+    p = Path(target).resolve()
+    if p.is_file() and zipfile.is_zipfile(p):
+        return p.name, p.read_bytes()
+    buf = io.BytesIO()
+    skip = {
+        ".git", "node_modules", "__pycache__", ".venv", "venv",
+        "build", "dist", ".pytest_cache", ".mypy_cache", ".sast_cache",
+    }
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        if p.is_file():
+            zf.write(p, arcname=p.name)
+        else:
+            for path in p.rglob("*"):
+                if not path.is_file() or any(part in skip for part in path.parts):
+                    continue
+                zf.write(path, arcname=str(path.relative_to(p)))
+    return f"{p.name or 'source'}.zip", buf.getvalue()
+
+
+def run_api_mode(args) -> int:
+    """Run the scan through the Fusen REST API so results are stored in the DB."""
+    base = args.server.rstrip("/") + "/api/v1"
+    headers = {"Authorization": "Bearer " + args.api_key.strip()}
+    client = httpx.Client(base_url=base, headers=headers, timeout=300)
+    extra = {}
+    if args.org_id:
+        extra["org_id"] = args.org_id
+
+    try:
+        try:
+            client.get("/auth/me").raise_for_status()
+        except Exception as exc:
+            console.print(f"[red]API authentication failed:[/red] {exc}")
+            return EXIT_USAGE
+
+        scan_type = args.mode
+        if args.mode == "sast" and getattr(args, "scan_type", "all") in ("sca", "secrets"):
+            scan_type = args.scan_type
+        if args.mode in ("sast", "sca", "secrets"):
+            filename, data = _zip_target(args.target)
+            resp = client.post(
+                "/scans/upload",
+                files={"file": (filename, data, "application/zip")},
+                data={"scan_type": scan_type, "repo_name": args.repo_name, **extra},
+            )
+        elif args.mode == "dast":
+            resp = client.post(
+                "/scans/url",
+                json={
+                    "url": args.target,
+                    "scan_type": "dast",
+                    "repo_name": args.repo_name,
+                    "scan_config": {"profile": getattr(args, "profile", "normal")},
+                    **extra,
+                },
+            )
+        elif args.mode == "image":
+            resp = client.post(
+                "/scans/image",
+                json={
+                    "image_ref": image_target,
+                    "repo_name": args.repo_name,
+                    **extra,
+                },
+            )
+        else:
+            target_url = getattr(args, "dast_url", None) or args.target
+            filename, data = _zip_target(".")
+            resp = client.post(
+                "/scans/combined",
+                files={"file": (filename, data, "application/zip")},
+                data={"url": target_url, "repo_name": args.repo_name, **extra},
+            )
+
+        if resp.status_code >= 400:
+            console.print(f"[red]API error {resp.status_code}:[/red] {resp.text[:500]}")
+            return EXIT_USAGE
+        created = resp.json()
+        scan_id = created.get("id")
+        if not scan_id:
+            console.print("[red]API did not return a scan id.[/red]")
+            return EXIT_USAGE
+        console.print(f"[green]Scan queued:[/green] {scan_id}")
+
+        deadline = time.time() + 3600
+        status = "queued"
+        detail = {}
+        while time.time() < deadline:
+            detail = client.get(f"/scans/{scan_id}").json()
+            status = str(detail.get("status", "")).lower()
+            if status in ("completed", "failed", "cancelled"):
+                break
+            console.print(f"[dim]Status: {status or 'queued'}...[/dim]")
+            time.sleep(5)
+        else:
+            console.print("[red]Timed out waiting for the scan.[/red]")
+            return EXIT_THRESHOLD
+
+        if status != "completed":
+            console.print(f"[red]Scan {status}:[/red] {detail.get('error_message', '')}")
+            return EXIT_THRESHOLD
+
+        summary = detail.get("summary") or {}
+        console.print(
+            "[green]Scan completed.[/green] Findings: "
+            f"{summary.get('total_findings', 0)}"
+        )
+
+        formats = ["pdf", "json"]
+        if getattr(args, "sarif", False):
+            formats.append("sarif")
+        out_arg = Path(args.output) if args.output else Path.cwd() / "reports"
+        if out_arg.suffix:
+            # -o file.pdf -> keep that exact file for PDF and place the
+            # other formats next to it with the same stem.
+            outdir = out_arg.parent
+            stem = out_arg.stem
+        else:
+            outdir = out_arg
+            stem = f"fusen-{scan_id}"
+        outdir.mkdir(parents=True, exist_ok=True)
+        for fmt in formats:
+            r = client.get(
+                f"/scans/{scan_id}/report", params={"format": fmt},
+            )
+            if r.status_code == 200:
+                target = outdir / f"{stem}.{fmt}"
+                target.write_bytes(r.content)
+                console.print(f"[green]Report:[/green] {target}")
+
+        counts = summary.get("severity_counts") or {}
+        for sev in (args.fail_sast_on, getattr(args, "fail_dast_on", None)):
+            if sev and SEV_RANK.get(sev.upper(), -1) >= 0:
+                threshold = SEV_RANK[sev.upper()]
+                if any(
+                    SEV_RANK.get(str(k).upper(), -1) >= threshold
+                    and int(v or 0) > 0
+                    for k, v in counts.items()
+                ):
+                    console.print(f"[red]Failed threshold {sev}.[/red]")
+                    return EXIT_THRESHOLD
+        return EXIT_OK
+    finally:
+        client.close()
+
+
+def run_iac_cli(args, sast_cfg) -> int:
+    """Local IaC scan with Checkov."""
+    from datetime import datetime, timezone
+    from core.models import ScanSummary
+    from sast.runners.checkov_runner import CheckovRunner
+
+    progress = ProgressReporter(verbose=args.verbose)
+    progress.banner(f"IaC scan: {args.target}")
+    if not CheckovRunner.is_available():
+        console.print("[red]Checkov is required: pip install checkov[/red]")
+        return EXIT_USAGE
+    try:
+        findings = CheckovRunner(
+            scan_timeout=int(getattr(sast_cfg, "sca_scan_timeout", 1800)),
+        ).run(args.target)
+    except Exception as e:
+        console.print(f"[red]IaC scan failed:[/red] {e}")
+        return EXIT_THRESHOLD
+    summary = ScanSummary(
+        target=args.target, scan_type="iac",
+        scan_date=datetime.now(timezone.utc).isoformat(),
+        findings=findings, raw_findings_count=len(findings),
+        llm_provider="none",
+    )
+    summary.recompute_counts()
+    orch = SastOrchestrator(
+        config=sast_cfg, no_sast=True, no_sca=True, no_secrets=True,
+        enable_llm=False, progress=progress,
+    )
+    out = args.output or "iac_report.pdf"
+    orch._write_pdf(summary, out, title="Infrastructure as Code Security Report")
+    orch._write_json(summary, out)
+    if getattr(args, "sarif", False):
+        orch._write_sarif(summary, out)
+    console.print(f"[green]IaC findings:[/green] {len(findings)}")
+    return EXIT_OK
+
+
+def _derive_repo_name(args) -> str:
+    """Default target name for non-SAST scans."""
+    from urllib.parse import urlparse
+
+    target = str(getattr(args, "target", "") or "")
+    if args.mode in ("dast", "all"):
+        url = str(getattr(args, "dast_url", "") or "") or target
+        return (urlparse(url).netloc or url or "dast-target")[:512]
+    if args.mode == "image":
+        name = target.rstrip("/").split("/")[-1].split(":")[0]
+        return (name or "image-target")[:512]
+    if args.mode == "iac":
+        return (Path(target).name or "iac-target")[:512]
+    if args.mode in ("sca", "secrets"):
+        return (Path(target).name or args.mode)[:512]
+    return (target or args.mode)[:512]
+
+
+RECORDER_SCRIPT = r"""
+(() => {
+  function css(el) {
+    if (!el || el.nodeType !== 1) return "";
+    if (el.id) return "#" + CSS.escape(el.id);
+    for (const attr of ["data-testid", "name", "aria-label"]) {
+      const v = el.getAttribute(attr);
+      if (v) return el.tagName.toLowerCase() + "[" + attr + "=" + JSON.stringify(v) + "]";
+    }
+    const cls = (el.className || "").toString().trim().split(/\s+/).filter(Boolean);
+    if (cls.length) return el.tagName.toLowerCase() + "." + cls.map(CSS.escape).join(".");
+    return el.tagName.toLowerCase();
+  }
+  document.addEventListener("click", (e) => {
+    window.fusenRecord({ type: "click", selector: css(e.target) });
+  }, true);
+  document.addEventListener("input", (e) => {
+    const el = e.target, tag = el.tagName.toLowerCase();
+    if (tag === "input" || tag === "textarea") {
+      if (el.type === "password") return;
+      window.fusenRecord({ type: "fill", selector: css(el), value: el.value });
+    }
+  }, true);
+  document.addEventListener("change", (e) => {
+    const el = e.target, tag = el.tagName.toLowerCase();
+    if (tag === "select") {
+      window.fusenRecord({ type: "select", selector: css(el), value: el.value });
+    } else if (tag === "input" && (el.type === "checkbox" || el.type === "radio")) {
+      window.fusenRecord({ type: "check", selector: css(el) });
+    }
+  }, true);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") window.fusenRecord({ type: "press", selector: css(e.target), key: "Enter" });
+  }, true);
+})();
+"""
+
+
+def record_login(args) -> int:
+    """Open a local browser, record login interactions, write an auth config."""
+    import json
+    import yaml
+
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        console.print("[red]Playwright is required: pip install playwright && playwright install chromium[/red]")
+        return EXIT_USAGE
+
+    steps: list[dict] = []
+
+    def record(step: dict) -> None:
+        clean = {k: v for k, v in step.items() if v not in (None, "")}
+        selector = clean.get("selector", "")
+        if selector:
+            steps.append(clean)
+            console.print(f"[dim]recorded: {json.dumps(clean)}[/dim]")
+
+    console.print(
+        "[bold]Fusen login recorder[/bold]\n"
+        f"Opening [cyan]{args.target}[/cyan]. Log in in the browser window, "
+        "then press Enter here to finish. Password values are not recorded."
+    )
+
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=False)
+            page = browser.new_page()
+            page.expose_function("fusenRecord", record)
+            page.add_init_script(RECORDER_SCRIPT)
+            page.goto(args.target, wait_until="domcontentloaded")
+            try:
+                input("Login complete? Press Enter to finish recording... ")
+            except EOFError:
+                pass
+            browser.close()
+    except Exception as exc:
+        console.print(f"[red]Recorder failed:[/red] {exc}")
+        return EXIT_THRESHOLD
+
+    out = Path(args.output or "fusen-recorded-auth.yaml")
+    auth = {
+        "auth": {
+            "type": "form",
+            "login": {
+                "url": args.target,
+                "steps": steps,
+            },
+        },
+    }
+    out.write_text(yaml.safe_dump(auth, sort_keys=False), encoding="utf-8")
+    try:
+        out.chmod(0o600)
+    except OSError:
+        pass
+    console.print(
+        f"[green]Saved auth config:[/green] {out} (chmod 600)\n"
+        "[green]Steps JSON to paste into GUI → Recorded steps:[/green]\n"
+        f"{json.dumps(steps, indent=2)}\n"
+        "[yellow]Review the steps, add password values via ${env:VAR} if needed, "
+        "and do not commit the file.[/yellow]"
+    )
+    return EXIT_OK
+
+
 def main() -> int:
     parser = build_parser()
     args = parser.parse_args()
     setup_logging(args.verbose)
+    _verify_edition()
+    if args.mode == "record-login":
+        return record_login(args)
 
-    if args.mode in ("sast", "all") and not args.target:
+    args.repo_name = (args.repo_name or "").strip()
+    if args.mode == "sast" and not args.repo_name:
         console.print(
-            "[red]'target' is required for sast/all modes.[/red]"
+            "[red]--repo-name is required for SAST (or set "
+            "FUSEN_REPO_NAME). It groups scans and findings in the "
+            "dashboard.[/red]"
+        )
+        return EXIT_USAGE
+    if not args.repo_name:
+        args.repo_name = _derive_repo_name(args)
+        console.print(
+            f"[dim]Using derived repository name: {args.repo_name}[/dim]"
+        )
+    if bool(args.server) != bool(args.api_key):
+        console.print(
+            "[red]--server and --api-key must be supplied together. "
+            "Generate a key in the web GUI (Account -> API keys).[/red]"
+        )
+        return EXIT_USAGE
+    if args.server:
+        return run_api_mode(args)
+    console.print(
+        "[yellow]Local mode: results are written to files only and are "
+        "NOT stored in the cloud database. To save scans in the DB and use "
+        "the dashboard, pass --server <url> --api-key <key>.[/yellow]"
+    )
+
+    if args.mode in ("sast", "all", "image", "iac") and not args.target:
+        console.print(
+            "[red]'target' is required for sast/all/image modes.[/red]"
         )
         return EXIT_USAGE
     if args.mode == "dast" and not (args.target or args.targets_file):
@@ -987,6 +1451,10 @@ def main() -> int:
                 dast_cfg, "dast", no_llm=False,
             )
 
+    if args.mode == "iac":
+        return run_iac_cli(args, sast_cfg)
+    if args.mode == "image":
+        return run_image(args, sast_cfg)
     if args.mode == "sast":
         return run_sast(args, sast_cfg, sast_client)
     if args.mode == "dast":

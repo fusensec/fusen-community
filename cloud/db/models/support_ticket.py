@@ -1,4 +1,4 @@
-"""Support tickets opened by trial users and site visitors."""
+"""Support tickets opened by users and site visitors."""
 from __future__ import annotations
 
 from datetime import datetime
@@ -56,7 +56,7 @@ class SupportTicket(Base):
         Text, default="", nullable=False,
     )
 
-    # Where the ticket came from: "dashboard", "marketing", "trial".
+    # Where the ticket came from: "dashboard", "marketing", "support".
     source: Mapped[str] = mapped_column(
         String(30), default="dashboard", nullable=False,
     )

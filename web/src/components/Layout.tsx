@@ -6,7 +6,7 @@ import SupportModal from "./SupportModal";
 import VerifyEmailBanner from "./VerifyEmailBanner";
 
 export default function Layout() {
-  const { user, trial, logout } = useAuth();
+  const { user, logout } = useAuth();
   const nav = useNavigate();
   const [supportOpen, setSupportOpen] = useState(false);
 
@@ -40,6 +40,15 @@ export default function Layout() {
             <NavLink to="/scans/new" className={navClass}>
               New Scan
             </NavLink>
+            <NavLink to="/findings" className={navClass}>
+              Vulnerabilities
+            </NavLink>
+            <NavLink to="/repositories" className={navClass}>
+              Repos
+            </NavLink>
+            <NavLink to="/docs" className={navClass}>
+              Docs
+            </NavLink>
             {user?.is_admin && (
               <NavLink to="/admin" className={navClass}>
                 Admin
@@ -48,17 +57,6 @@ export default function Layout() {
           </nav>
 
           <div className="flex items-center gap-3">
-            {trial && (
-              <span className="text-xs text-slate-400 hidden md:inline">
-                {trial.status} ·{" "}
-                {trial.sast_scans_used +
-                  trial.dast_scans_used +
-                  trial.sca_scans_used +
-                  trial.secrets_scans_used}{" "}
-                scans
-              </span>
-            )}
-
             <button
               onClick={() => setSupportOpen(true)}
               className="btn-ghost text-xs"
@@ -97,7 +95,7 @@ export default function Layout() {
       </main>
 
       <footer className="border-t border-slate-800 py-4 text-center text-xs text-slate-500">
-        Fusen · Cloud Trial
+        Fusen · Community
       </footer>
 
       <SupportModal

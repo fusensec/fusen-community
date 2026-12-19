@@ -4,17 +4,13 @@ Every check, blind class and pipeline stage has an ``AttackSpec`` with:
 
 * a ``category`` (GENERAL / STACK_GATED / OPT_IN) — the existing decision
   logic based on tech stack and ``enable_*`` flags;
-* a ``min_profile`` (quick / normal / comprehensive) — the new tier gate.
+* a ``min_profile`` (quick / normal) — the tier gate.
 
 ``AttackTaxonomy.should_run(name, tech_stack, config)`` returns
 ``(run, reason)`` so the scanner can log exactly why a check was skipped.
 Check names are the ``BaseCheck.name`` values (e.g. ``"header"``,
 ``"request-smuggling"``), which lets the scanner pass each instance's
 ``name`` directly.
-
-This module was previously dead code: it was never imported by the
-scanner. It is now wired into ``DastScanner`` and actually filters the
-check tuples.
 """
 from __future__ import annotations
 
@@ -28,8 +24,7 @@ from .tech_stack import TechStack
 logger = logging.getLogger(__name__)
 
 # Higher number = heavier / slower / noisier profile.
-# Community ships quick and normal only; deeper tiers belong to Enterprise.
-PROFILE_RANK = {"quick": 1, "normal": 2, "comprehensive": 3}
+PROFILE_RANK = {"quick": 1, "normal": 2}
 
 
 class AttackCategory(str, Enum):
@@ -95,33 +90,6 @@ def _mass_assignment_predicate(ts: TechStack, cfg) -> bool:
         "node", "javascript", "typescript",
     )
     return any(ts.languages.get(lang, 0) >= 50 for lang in server_langs)
-
-
-def _blind_xxe_predicate(ts: TechStack, cfg) -> bool:
-    if not ts.has_any_signal():
-        return True
-    non_xxe_langs = ("node", "golang", "go", "rust")
-    detected = {k for k, v in ts.languages.items() if v >= 60}
-    if not detected:
-        return True
-    return not detected.issubset(non_xxe_langs)
-
-
-def _blind_rce_predicate(ts: TechStack, cfg) -> bool:
-    if not ts.has_any_signal():
-        return True
-    server_langs = ("php", "python", "ruby", "java", "csharp", "golang", "go")
-    return any(ts.languages.get(lang, 0) >= 60 for lang in server_langs)
-
-
-def _blind_ssrf_predicate(ts: TechStack, cfg) -> bool:
-    if not ts.has_any_signal():
-        return True
-    return any(
-        ts.languages.get(lang, 0) >= 60
-        for lang in ("php", "python", "ruby", "java", "csharp",
-                     "golang", "go", "node", "rust")
-    )
 
 
 def _enable_flag(name: str) -> Callable[[TechStack, object], bool]:
@@ -199,7 +167,7 @@ SPECS: list[AttackSpec] = [
                min_profile="normal",
                description="Client-side library SCA"),
 
-    # ---- comprehensive: slow, noisy or state-changing ---------------
+    # ---- slow, noisy or state-changing -----------------------------
     AttackSpec("request-smuggling", AttackCategory.GENERAL,
                min_profile="comprehensive",
                description="Raw-socket CL/TE desync timing probe"),
@@ -213,18 +181,6 @@ SPECS: list[AttackSpec] = [
                min_profile="comprehensive"),
     AttackSpec("websocket-cswsh", AttackCategory.GENERAL,
                min_profile="comprehensive"),
-    AttackSpec("blind-xxe", AttackCategory.STACK_GATED,
-               min_profile="comprehensive", predicate=_blind_xxe_predicate),
-    AttackSpec("blind-ssrf", AttackCategory.STACK_GATED,
-               min_profile="comprehensive", predicate=_blind_ssrf_predicate),
-    AttackSpec("blind-rce", AttackCategory.STACK_GATED,
-               min_profile="comprehensive", predicate=_blind_rce_predicate),
-    AttackSpec("blind-sqli", AttackCategory.GENERAL,
-               min_profile="comprehensive"),
-    AttackSpec("exploit-db-scan", AttackCategory.GENERAL,
-               min_profile="normal",
-               description="Nuclei template confirmation (cloud + API tags)"),
-
     # ---- DVWA full-menu coverage + high-value gaps ----------------
     AttackSpec("rate-limit", AttackCategory.GENERAL, min_profile="normal"),
     AttackSpec("captcha-bypass", AttackCategory.GENERAL, min_profile="normal"),
@@ -282,14 +238,13 @@ class AttackTaxonomy:
         enabled = getattr(config, "profile_enabled_checks", []) or []
         promoted = name in enabled
 
-        # Strict allow-list: a custom profile runs ONLY the checks the
-        # user listed, including unregistered ones. Every other profile
-        # keeps the previous tier/promotion behavior.
+        # Unregistered check names are allowed so config-driven checks
+        # keep working; registered checks follow tier/promotion rules.
         spec = self._specs.get(name)
         if spec is None:
             return True, "unregistered-allowed"
 
-        needed = PROFILE_RANK.get(spec.min_profile, PROFILE_RANK["normal"])
+        needed = PROFILE_RANK.get(spec.min_profile, 99)
         if needed > self.rank and not promoted:
             return False, f"profile {self.profile} < {spec.min_profile}"
 

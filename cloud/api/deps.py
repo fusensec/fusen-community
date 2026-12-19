@@ -66,9 +66,7 @@ async def current_user_optional(
         if key is None:
             return None
         result = await db.execute(
-            select(User)
-            .options(selectinload(User.trial))
-            .where(User.id == key.user_id)
+            select(User).where(User.id == key.user_id)
         )
         user = result.scalar_one_or_none()
         if user is None or user.status != UserStatus.ACTIVE:
@@ -93,8 +91,7 @@ async def current_user_optional(
         return None
     result = await db.execute(
         select(User)
-        .options(selectinload(User.trial))
-        .where(User.id == uid)
+                .where(User.id == uid)
     )
     user = result.scalar_one_or_none()
     if user is None or user.status != UserStatus.ACTIVE:

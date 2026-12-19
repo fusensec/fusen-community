@@ -71,16 +71,6 @@ normalizes every one of these forms:
      (``"graphql_introspection"``), and the canonical form.
   4. Retry after stripping a trailing ``" injection"``.
 
-Blind (OOB-confirmed) categories
---------------------------------
-When the OOB collaborator is enabled, the DAST scanner emits
-findings whose ``evidence_type`` is ``"oob"``. Their categories
-are "blind xxe", "blind ssrf", "blind rce", and "blind sqli" —
-distinct from the in-band categories because the triage rules
-differ: an OOB callback with the correct correlation ID is
-definitive proof, and the LLM must not attempt to downgrade the
-finding by re-reading a response body that carries no signal.
-
 Recommended model assignment
 ----------------------------
   * triage  - a strong reasoning/coding model
@@ -780,16 +770,6 @@ _CATEGORY_ALIASES: dict[str, str] = {
     "csv_injection":                  "csv formula injection",
     "prototype_pollution":            "prototype pollution",
 
-    # --- Blind (OOB) rule-ID forms ------------------------------
-    "blind_xxe":                      "blind xxe",
-    "blind_ssrf":                     "blind ssrf",
-    "blind_rce":                      "blind rce",
-    "blind_sqli":                     "blind sqli",
-    "blind xxe":                      "blind xxe",
-    "blind ssrf":                     "blind ssrf",
-    "blind rce":                      "blind rce",
-    "blind sqli":                     "blind sqli",
-
     # --- Canonical forms that are their own keys ----------------
     "host header injection":          "host header injection",
     "crlf injection / response splitting": "crlf injection / response splitting",
@@ -969,7 +949,7 @@ _DAST_TYPE_HINTS: dict[str, str] = {
     "log4shell": (
         "A JNDI payload was submitted via a header and the "
         "response changed vs baseline. Probabilistic only - "
-        "confidence capped at MEDIUM without an OOB callback. "
+        "confidence capped at MEDIUM (probabilistic signal only). "
         "TRUE_POSITIVE if the baseline differs meaningfully; "
         "UNCERTAIN otherwise."
     ),
@@ -1048,52 +1028,7 @@ _DAST_TYPE_HINTS: dict[str, str] = {
         "  - The version is a patched fork with the same number\n"
         "Otherwise TRUE_POSITIVE."
     ),
-
-    # ----------------------------------------------------------------
-    # Blind (OOB-confirmed) classes
-    # ----------------------------------------------------------------
-    "blind xxe": (
-        "XXE confirmed via an out-of-band callback. The target's "
-        "XML parser resolved the external entity and made an "
-        "outbound request to the collaborator server. This is "
-        "definitive proof of DTD processing - the callback "
-        "contains the correlation ID embedded in the payload.\n"
-        "\n"
-        "TRUE_POSITIVE at confidence >= 90. The interaction "
-        "timestamp, remote IP, and request URL are the evidence."
-    ),
-    "blind ssrf": (
-        "SSRF confirmed via an out-of-band callback. The "
-        "target's HTTP client made a request to the collaborator "
-        "server. Definitive proof of server-side request "
-        "execution.\n"
-        "\n"
-        "TRUE_POSITIVE at confidence >= 90. FALSE_POSITIVE only "
-        "if the callback originated from a scanner-side probe "
-        "rather than the target (verify the remote IP is not "
-        "the scanner's own egress IP)."
-    ),
-    "blind rce": (
-        "RCE confirmed via an out-of-band callback. The target "
-        "executed a command that made an outbound request to the "
-        "collaborator. Definitive proof of command injection "
-        "even when the response body carries no output.\n"
-        "\n"
-        "TRUE_POSITIVE at confidence >= 90. The interaction "
-        "timestamp and command payload are the evidence."
-    ),
-    "blind sqli": (
-        "SQL injection confirmed via an out-of-band callback. "
-        "The database engine triggered an outbound request (via "
-        "a DB-specific mechanism such as xp_dirtree, UTL_HTTP, "
-        "or LOAD_FILE to a UNC path). Definitive proof of SQL "
-        "execution even when errors are suppressed.\n"
-        "\n"
-        "TRUE_POSITIVE at confidence >= 90."
-    ),
 }
-
-
 # ====================================================================
 # DAST: rule-ID section prefixes and suffixes
 # ====================================================================

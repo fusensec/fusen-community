@@ -7,7 +7,7 @@ Two separate lists with two separate purposes:
 
   * Free provider domains (gmail, yahoo, outlook, ...) are blocked by
     the ``business_email_only`` setting. Used to require business
-    emails for trial signup.
+    emails for signup.
 
 The two checks are independent. A domain can be in either list.
 """

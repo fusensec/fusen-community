@@ -13,8 +13,7 @@ export default function MarketingFooter() {
             <p className="text-sm text-slate-400 mt-4 max-w-xs leading-relaxed">
               Application security testing that shows its work. SAST, DAST,
               SCA and secrets scanning with proof screenshots, honest
-              severity and cross-engine correlation — with AI/LLM and
-              post-quantum TLS coverage.
+              severity and cross-engine correlation.
             </p>
           </div>
 

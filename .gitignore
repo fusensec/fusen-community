@@ -111,6 +111,5 @@ dast.json
 dast_blocked.json
 blocked.json
 global_config.json
-requirements.txt.bak
 tests/_raw_response.html
 tests/_rendered_dom.html

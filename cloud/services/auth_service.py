@@ -30,9 +30,7 @@ async def get_user_by_email(
     db: AsyncSession, email: str,
 ) -> Optional[User]:
     result = await db.execute(
-        select(User)
-        .options(selectinload(User.trial))
-        .where(User.email == email.lower().strip())
+        select(User).where(User.email == email.lower().strip())
     )
     return result.scalar_one_or_none()
 
@@ -46,8 +44,7 @@ async def signup(
     company: str = "",
     accept_terms: bool = False,
 ) -> User:
-    """Create a user. Trial is created by the caller (needs the
-    snapshot from the global config)."""
+    """Create a user."""
     settings = get_settings()
     email = email.lower().strip()
 
@@ -66,14 +63,14 @@ async def signup(
         )
     # --- End breached-password policy ---
     # --- Business-email policy ----------------------------------
-    # Trial accounts require a business email. Free consumer
+    # Self-hosted accounts require a business email. Free consumer
     # providers (gmail, yahoo, outlook, icloud, ...) are rejected
     # when ``business_email_only`` is enabled.
     if settings.business_email_only and is_free_email(email):
         raise AuthError(
             "Please sign up with your business email. Free email "
             "providers such as Gmail, Yahoo, Outlook, and iCloud "
-            "are not accepted for trial accounts."
+            "are not accepted for self-hosted accounts."
         )
 
     # --- Disposable-email policy --------------------------------
@@ -230,7 +227,7 @@ async def reissue_verification(db: AsyncSession, user: User) -> str:
 async def get_user_by_id(
     db: AsyncSession, user_id: UUID,
 ) -> Optional[User]:
-    """Fetch a user by primary key with their trial eagerly loaded."""
+    """Fetch a user by primary key."""
     from uuid import UUID as _UUID
     try:
         uid = user_id if isinstance(user_id, _UUID) else _UUID(str(user_id))
@@ -238,7 +235,6 @@ async def get_user_by_id(
         return None
     result = await db.execute(
         select(User)
-        .options(selectinload(User.trial))
-        .where(User.id == uid)
+                .where(User.id == uid)
     )
     return result.scalar_one_or_none()

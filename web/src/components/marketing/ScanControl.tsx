@@ -12,14 +12,6 @@ const profiles = [
     name: "Normal",
     detail: "100 pages, depth 10 — balanced in-band checks for everyday use.",
   },
-  {
-    name: "Comprehensive",
-    detail: "Unlimited pages, depth 20 — blind/OOB, upload and state-changing checks.",
-  },
-  {
-    name: "Custom",
-    detail: "Strict allow-list — run only the tests you pick, e.g. AI/LLM or API only.",
-  },
 ];
 
 // Coverage that actually exists in the engine. Keep this factual —
@@ -33,14 +25,11 @@ const sast = [
 
 const dast = [
   { Icon: IconSpark, label: "WAF-aware testing", detail: "Detects a WAF and adapts: payloads are transformed per vulnerability class with case/encoding changes, comment injection, homoglyphs and WAF-specific bypass sets. Evasion is enabled only when a WAF is detected, so normal scans stay fast." },
-  { Icon: IconSpark, label: "Exploit confirmation", detail: "A template-driven confirmation stage runs only the checks relevant to the detected stack — matching technologies, APIs, cloud posture and AI endpoints — then feeds the result back into the finding evidence." },
-  { Icon: IconSpark, label: "AI / LLM security", detail: "OWASP LLM Top 10 probes: prompt injection, system-prompt leakage, excessive agency, output handling, cross-tenant retrieval and unbounded consumption." },
-  { Icon: IconGlobe, label: "Injection & XSS", detail: "SQLi (including blind and login bypass), reflected/stored/DOM XSS, SSRF, XXE, RCE, command injection, CSV and deserialization." },
+  { Icon: IconGlobe, label: "Injection & XSS", detail: "SQLi (including login bypass), reflected/stored/DOM XSS, SSRF, XXE, RCE, command injection, CSV and deserialization." },
   { Icon: IconGlobe, label: "API testing", detail: "OpenAPI and GraphQL walkers, IDOR candidates, dangerous methods, JWT flaws, CORS and browser request replay." },
   { Icon: IconLock, label: "Authentication & sessions", detail: "Session fixation, weak cookies, CSRF, CAPTCHA bypass, rate limiting, password-reset poisoning and client-side-only validation." },
   { Icon: IconShield, label: "Exposure & headers", detail: "Backup files, default pages, directory listings, info disclosure, secrets in responses, clickjacking, CSP and security headers." },
-  { Icon: IconShield, label: "Blind / out-of-band", detail: "Blind SSRF, XXE, SQLi and RCE plus Log4Shell callbacks — confirmed through callbacks when a collaborator is configured." },
-  { Icon: IconCode, label: "Client-side & crypto", detail: "Outdated JavaScript libraries, TLS version/cipher/certificate checks and post-quantum TLS inventory." },
+  { Icon: IconCode, label: "Client-side & crypto", detail: "Outdated JavaScript libraries, TLS version/cipher/certificate checks." },
   { Icon: IconLock, label: "Authenticated scans", detail: "Form, cookie, bearer, basic or header auth. Credentials are encrypted and never written to reports or logs." },
 ];
 
@@ -72,14 +61,12 @@ export default function ScanControl() {
             Pick the depth. Pick the tests. Bring your own login.
           </h2>
           <p className="text-lg text-slate-400 leading-relaxed">
-            Source and live testing in one platform. Four profiles cover the
-            usual cases; Custom lets you choose exactly which check families
-            run — AI security, API coverage, crypto inventory, or a single
-            narrow test.
+            Source and live testing in one platform. Two profiles cover the
+            usual cases.
           </p>
         </div>
 
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4 mb-10">
+        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-2 mb-10">
           {profiles.map((p) => (
             <div
               key={p.name}

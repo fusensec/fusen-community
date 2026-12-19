@@ -1,10 +1,9 @@
 import { FormEvent, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   extractError,
   login,
   verifyMFA,
-  type Trial,
   type User,
 } from "../lib/api";
 import { useAuth } from "../lib/auth";
@@ -20,6 +19,9 @@ export default function Login() {
   const [mfaCode, setMfaCode] = useState("");
 
   const nav = useNavigate();
+  const [searchParams] = useSearchParams();
+  const expired = searchParams.get("reason") === "expired";
+  const nextPath = searchParams.get("next");
   const { setUser } = useAuth();
 
   async function onLogin(e: FormEvent) {
@@ -32,8 +34,8 @@ export default function Login() {
         setMfaToken(data.mfa_token);
         return;
       }
-      setUser(data.user as User, data.trial as Trial);
-      nav("/dashboard");
+      setUser(data.user as User);
+      nav(nextPath ? decodeURIComponent(nextPath) : "/dashboard");
     } catch (e) {
       setErr(extractError(e));
     } finally {
@@ -48,8 +50,8 @@ export default function Login() {
     setBusy(true);
     try {
       const data = await verifyMFA(mfaToken, mfaCode);
-      setUser(data.user as User, data.trial as Trial);
-      nav("/dashboard");
+      setUser(data.user as User);
+      nav(nextPath ? decodeURIComponent(nextPath) : "/dashboard");
     } catch (e) {
       setErr(extractError(e));
     } finally {
@@ -130,6 +132,11 @@ export default function Login() {
   return (
     <div className="min-h-screen flex items-center justify-center px-4">
       <div className="w-full max-w-md">
+        {expired && (
+          <div className="mb-5 rounded border border-amber-800/60 bg-amber-950/40 px-4 py-3 text-sm text-amber-200">
+            Your session expired. Please sign in again.
+          </div>
+        )}
         <div className="text-center mb-8">
           <Link to="/" className="inline-flex mb-4">
             <LogoFull size={40} />

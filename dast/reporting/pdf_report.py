@@ -74,8 +74,6 @@ COVER_BOX_BG = colors.HexColor("#0a0e17")
 HEADER_BG = colors.HexColor("#FBF8F1")
 HEADER_RULE = colors.HexColor("#C9A227")
 HEADER_TEXT = colors.HexColor("#3A3A3A")
-OOB_BG = colors.HexColor("#EFF9FF")
-OOB_BORDER = colors.HexColor("#0EA5E9")
 
 SEV_COLORS = {
     "CRITICAL": colors.HexColor("#7A0B1F"),
@@ -150,7 +148,6 @@ _ACRONYM_FIXES = {
     "Sca": "SCA",
     "Tls": "TLS",
     "Dns": "DNS",
-    "Oob": "OOB",
     "Pdf": "PDF",
     "Html": "HTML",
     "Http": "HTTP",
@@ -228,22 +225,6 @@ def _owasp_display(f):
     return f"{key} - {name}" if name else key
 
 
-# Headers used by BlindSsrfCheck's header injection. Recorded as
-# field_name in the finding; rendered as "<name> header" instead
-# of "form field '<name>'" so the reader knows the injection
-# point is a request header, not a form control.
-_KNOWN_SSRF_HEADERS = frozenset({
-    "Referer",
-    "X-Forwarded-Host",
-    "X-Forwarded-For",
-    "X-Original-URL",
-    "X-Rewrite-URL",
-    "X-Forwarded-Server",
-    "Origin",
-    "User-Agent",
-})
-
-
 def _resolve_location(f):
     rid = f.rule_id or ""
     field = f.field_name
@@ -255,15 +236,6 @@ def _resolve_location(f):
             return f"API param '{field}'"
         if rid.startswith("DAST:XHR:"):
             return f"XHR field '{field}'"
-        # Header injection records the header name as field_name.
-        # The rule-ID guard prevents mislabelling a form field
-        # whose name coincidentally matches a header (e.g. a form
-        # input literally named "Origin").
-        if (
-            rid.startswith("DAST:BLIND_SSRF")
-            and field in _KNOWN_SSRF_HEADERS
-        ):
-            return f"{field} header"
         return f"form field '{field}'"
 
     if f.category == "Missing Header":
@@ -305,24 +277,10 @@ def _safe_link(url: str, max_len: int = 90) -> str:
 def _runner_status(summary: ScanSummary) -> dict:
     """Component availability for the scope section.
 
-    OOB state comes from ``summary.oob_poller_status``, which the
-    scanner records from what actually happened. The old implementation
-    inferred it from the absence of a warning string, so a failed
-    collaborator probe still rendered as "enabled".
+    A component is "enabled" when its runner did not report a
+    failure; "unavailable" otherwise.
     """
     warnings = " ".join(summary.warnings or []).lower()
-
-    oob_state = str(
-        getattr(summary, "oob_poller_status", "") or ""
-    ).lower()
-    if not oob_state:
-        # Older summaries carry no structured state; fall back to the
-        # historical warning sniff so existing reports keep rendering.
-        oob_state = (
-            "failed" if "oob poller failed" in warnings
-            else ("unavailable" if "oob collaborator unavailable" in warnings
-                  else "ok")
-        )
 
     return {
         "browser": "browser" not in warnings
@@ -330,24 +288,7 @@ def _runner_status(summary: ScanSummary) -> dict:
         "xhr": "xhr scan failed" not in warnings,
         "api": "api scan failed" not in warnings,
         "library": "library check failed" not in warnings,
-        "oob": oob_state not in ("unavailable", "failed", "not_configured"),
-        "oob_state": oob_state,
-        "oob_confirmed": int(getattr(
-            summary, "oob_confirmed_count", 0,
-        ) or 0),
-        "oob_dns_only": int(getattr(
-            summary, "oob_dns_only_count", 0,
-        ) or 0),
     }
-
-
-_OOB_STATE_LABEL = {
-    "unavailable": "unavailable — auth probe failed",
-    "failed": "unavailable — poller failed",
-    "not_configured": "disabled in config",
-    "no_probes": "enabled — no probes submitted",
-    "ok": "enabled",
-}
 
 
 # ====================================================================
@@ -871,16 +812,15 @@ class DastReportGenerator:
             if is_honest():
                 filtered_note = (
                     f"<i>{filtered} additional finding(s) were unconfirmed "
-                    f"(unconfirmed out-of-band probes, LLM false positives) "
-                    f"and are included in scan threshold accounting. "
-                    f"They are listed in Appendix 7 for traceability.</i>"
+                    f"(LLM false positives) and are included in scan "
+                    f"threshold accounting. They are listed in Appendix 7 "
+                    f"for traceability.</i>"
                 )
             else:
                 filtered_note = (
-                    f"<i>{filtered} additional finding(s) were tested "
-                    f"and dropped by filters (unconfirmed out-of-band "
-                    f"probes, LLM false positives) before publication. "
-                    f"See Appendix 7 for the full list.</i>"
+                    f"<i>{filtered} additional finding(s) were dropped "
+                    f"by filters (LLM false positives) before "
+                    f"publication. See Appendix 7 for the full list.</i>"
                 )
             story.append(Paragraph(filtered_note, s["Body"]))
             story.append(Spacer(1, 6))
@@ -1072,24 +1012,12 @@ class DastReportGenerator:
         def _mark(ok: bool) -> str:
             return "enabled" if ok else "unavailable"
 
-        oob_label = _OOB_STATE_LABEL.get(
-            status["oob_state"], _mark(status["oob"]),
-        )
-        if status["oob_confirmed"] or status["oob_dns_only"]:
-            oob_label += (
-                f" ({status['oob_confirmed']} confirmed"
-                + (f", {status['oob_dns_only']} dns-only"
-                   if status["oob_dns_only"] else "")
-                + ")"
-            )
-
         story.append(Paragraph(
             f"<b>Components:</b> "
             f"browser {_mark(status['browser'])} · "
             f"XHR replay {_mark(status['xhr'])} · "
             f"API walkers {_mark(status['api'])} · "
-            f"library fingerprint {_mark(status['library'])} · "
-            f"OOB collaborator {oob_label}",
+            f"library fingerprint {_mark(status['library'])}",
             s["Body"],
         ))
         story.append(Spacer(1, 8))
@@ -1145,26 +1073,6 @@ class DastReportGenerator:
             "Retire.js, and the NVD for known vulnerabilities.",
             s["Body"],
         ))
-
-        any_oob = any(
-            (getattr(f, "oob_interactions", []) or [])
-            for f in self.summary.findings
-        )
-        if any_oob:
-            story.append(Paragraph(
-                "Out-of-Band Testing", s["H2"],
-            ))
-            story.append(Paragraph(
-                "Blind vulnerabilities are confirmed via a callback "
-                "from the target to a collaborator server. Payloads "
-                "for blind SSRF, blind XXE, blind SQL injection, "
-                "blind command injection, and Log4Shell embed a "
-                "unique correlation ID. A callback carrying that ID "
-                "is definitive proof of server-side execution. "
-                "Confirmed findings appear below with the callback "
-                "evidence.",
-                s["Body"],
-            ))
 
         story.append(Paragraph("Analysis", s["H2"]))
         story.append(Paragraph(
@@ -1392,79 +1300,6 @@ class DastReportGenerator:
                 story.append(Spacer(1, 2))
             story.append(Spacer(1, 4))
             
-        oob_interactions = (
-            getattr(f, "oob_interactions", None) or []
-        )
-        if oob_interactions:
-            story.append(_section_rule())
-            story.append(Paragraph(
-                "Out-of-Band Confirmation", s["H2"],
-            ))
-            oob_rows = [
-                [
-                    Paragraph(
-                        "<b>Protocol</b>", s["Small"],
-                    ),
-                    Paragraph(
-                        "<b>Source</b>", s["Small"],
-                    ),
-                    Paragraph(
-                        "<b>Timestamp</b>", s["Small"],
-                    ),
-                ]
-            ]
-            for inter in oob_interactions:
-                oob_rows.append([
-                    Paragraph(
-                        html_mod.escape(
-                            str(inter.get("protocol") or "callback")
-                            .upper()
-                        ),
-                        s["Small"],
-                    ),
-                    Paragraph(
-                        html_mod.escape(
-                            str(inter.get("remote_address")
-                                or "unknown")
-                        ),
-                        s["Small"],
-                    ),
-                    Paragraph(
-                        html_mod.escape(
-                            str(inter.get("timestamp")
-                                or "unknown")
-                        ),
-                        s["Small"],
-                    ),
-                ])
-            oob_tbl = Table(
-                oob_rows, colWidths=[60, CW * 0.45, CW * 0.45 - 60],
-            )
-            oob_tbl.setStyle(TableStyle([
-                ("BACKGROUND", (0, 0), (-1, 0), OOB_BORDER),
-                ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-                ("BACKGROUND", (0, 1), (-1, -1), OOB_BG),
-                ("BOX", (0, 0), (-1, -1), 0.5, OOB_BORDER),
-                ("INNERGRID", (0, 0), (-1, -1), 0.3, GRAY_LINE),
-                ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                ("LEFTPADDING", (0, 0), (-1, -1), 6),
-                ("RIGHTPADDING", (0, 0), (-1, -1), 6),
-                ("TOPPADDING", (0, 0), (-1, -1), 4),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
-            ]))
-            story.append(oob_tbl)
-            story.append(Spacer(1, 6))
-            for inter in oob_interactions:
-                raw = str(inter.get("raw") or "").strip()
-                if not raw:
-                    continue
-                story.append(Paragraph(
-                    "<font name='Courier' size='7'>"
-                    + html_mod.escape(raw[:300])
-                    + "</font>",
-                    s["Small"],
-                ))
-
         if getattr(f, "poc_screenshot", None):
             img = _render_screenshot(f.poc_screenshot, CW - 40)
             if img is not None:
@@ -1531,7 +1366,7 @@ class DastReportGenerator:
     # defined. Renders a monospaced, wrap-aware code/payload block
     # using the "Code" paragraph style declared in _styles().
     # Without this method, any finding that carries a payload
-    # (every OOB-confirmed blind finding, every injector hit)
+    # (every injector hit)
     # crashed the PDF export with AttributeError.
     def _code_block(self, code, max_chars=4000):
         """Render a monospaced code/payload block.
@@ -1636,16 +1471,6 @@ class DastReportGenerator:
             ColoredHeader("6. Appendix: Scan Metadata"),
             Spacer(1, 10),
         ]
-        status = _runner_status(self.summary)
-        oob_meta = _OOB_STATE_LABEL.get(
-            status["oob_state"], status["oob_state"] or "-",
-        )
-        if status["oob_confirmed"] or status["oob_dns_only"]:
-            oob_meta += (
-                f" — {status['oob_confirmed']} confirmed, "
-                f"{status['oob_dns_only']} dns-only"
-            )
-
         rows = [
             ("Target", self.summary.target),
             ("Scan Date", self.summary.scan_date),
@@ -1658,7 +1483,6 @@ class DastReportGenerator:
             ("Pages Scanned", str(self.summary.pages_scanned)),
             ("Unique Findings",
              str(self.summary.total_findings)),
-            ("OOB Collaborator", oob_meta),
             ("Analysis",
              public_engine_label(self.summary.llm_provider)),
             ("Report", "Security Assessment"),
@@ -1686,11 +1510,9 @@ class DastReportGenerator:
     # ------------------------------------------------------------------
     # Filtered findings appendix.
     #
-    # Uses `_original_severity` when present so blind SQLi probes show
-    # as CRITICAL and blind SSRF probes show as HIGH — the classes
-    # that were tested — with the filter reason making clear they
-    # were not confirmed. Falls back to reconciled severity for
-    # older findings.
+    # Uses `_original_severity` when present so LLM-flagged findings
+    # show their original severity. Falls back to reconciled severity
+    # for older findings.
     #
     # The " / " separator replaces "·" because the middle-dot
     # character does not render in Helvetica's base encoding under
@@ -1701,12 +1523,6 @@ class DastReportGenerator:
         filtered = list(self.summary.filtered_findings or [])
 
         reason_labels = {
-            "oob-no-callback":
-                "out-of-band probes that received no callback",
-            "oob-dns-only":
-                "out-of-band probes that produced a DNS lookup only",
-            "oob-not-polled":
-                "out-of-band probes that were never polled",
             "llm-false-positive": "LLM false positives",
             "duplicate": "duplicates",
             "unreachable": "unreachable code",

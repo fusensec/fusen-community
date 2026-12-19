@@ -40,13 +40,6 @@ class User(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         DateTime(timezone=True), nullable=True,
     )
 
-    trial = relationship(
-        "Trial",
-        back_populates="user",
-        uselist=False,
-        cascade="all, delete-orphan",
-        lazy="selectin",
-    )
         # --- GDPR / consent tracking ---
     gdpr_consent_at: Mapped[Optional[datetime]] = mapped_column(
         DateTime(timezone=True), nullable=True,

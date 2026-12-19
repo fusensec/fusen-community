@@ -7,7 +7,6 @@ import ProofSection from "../components/marketing/ProofSection";
 import ScanControl from "../components/marketing/ScanControl";
 import CorrelationShowcase from "../components/marketing/CorrelationShowcase";
 import HowItWorks from "../components/marketing/HowItWorks";
-import TrialExplainer from "../components/marketing/TrialExplainer";
 import DeploymentOptions from "../components/marketing/DeploymentOptions";
 import FinalCTA from "../components/marketing/FinalCTA";
 
@@ -23,7 +22,6 @@ export default function Landing() {
         <ScanControl />
         <CorrelationShowcase />
         <HowItWorks />
-        <TrialExplainer />
         <DeploymentOptions />
         <FinalCTA />
       </main>

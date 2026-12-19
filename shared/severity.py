@@ -193,10 +193,6 @@ def reconcile_severity(f: Finding, *, settings: Any | None = None) -> str:
         sev,
         evidence_type=(getattr(f, "evidence_type", "") or "static"),
         confidence_score=getattr(f, "confidence_score", None),
-        oob_confirmed=(
-            (getattr(f, "oob_poll_status", "") or "").lower() == "confirmed"
-            or bool(getattr(f, "oob_interactions", None))
-        ),
         settings=settings,
     ))
 
@@ -207,11 +203,11 @@ def reconcile_severity(f: Finding, *, settings: Any | None = None) -> str:
 
     honest = is_honest(settings=settings)
 
-    # Preserve the DAST visual/OOB floor (in honest mode the declared
+    # Preserve the DAST visual floor (in honest mode the declared
     # severity is kept anyway, so this mainly guards conservative mode).
     if (
         (getattr(f, "source", "") or "").upper() == "DAST"
-        and (getattr(f, "evidence_type", "") or "") in ("visual", "oob")
+        and (getattr(f, "evidence_type", "") or "") == "visual"
         and (getattr(f, "confidence_score", 0) or 0) >= 90
         and base_sev in ("CRITICAL", "HIGH")
     ):

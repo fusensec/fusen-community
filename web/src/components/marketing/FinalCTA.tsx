@@ -10,7 +10,7 @@ export default function FinalCTA() {
         </h2>
         <p className="text-lg text-slate-400 mb-8 max-w-2xl mx-auto leading-relaxed">
           Scan your own app and see the screenshots, response excerpts and
-          severity reasoning for yourself. No credit card, no sales call —
+          severity reasoning for yourself. Open source, self-hosted —
           just evidence.
         </p>
         <div className="flex flex-col sm:flex-row gap-4 justify-center">
@@ -18,7 +18,7 @@ export default function FinalCTA() {
             to="/signup"
             className="group inline-flex items-center justify-center gap-2 px-7 py-3.5 rounded-lg bg-gradient-to-b from-sky-400 to-sky-600 text-white font-medium shadow-lg shadow-sky-500/25 hover:from-sky-300 hover:to-sky-500 transition-all text-base"
           >
-            Start free trial
+            Get started
             <IconArrow className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
           </Link>
         </div>

@@ -10,19 +10,14 @@ class UserStatus(str, Enum):
     DELETED = "deleted"
 
 
-class TrialStatus(str, Enum):
-    ACTIVE = "active"
-    EXPIRED = "expired"
-    CONVERTED = "converted"
-    CANCELLED = "cancelled"
-
-
 class ScanType(str, Enum):
     SAST = "sast"
     DAST = "dast"
     SCA = "sca"
     SECRETS = "secrets"
     COMBINED = "combined"
+    IMAGE = "image"
+    IAC = "iac"
 
 
 class ScanStatus(str, Enum):

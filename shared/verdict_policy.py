@@ -10,9 +10,7 @@ This module centralises those decisions.  Two modes exist:
 
 ``honest``  (default)
     A detector's declared severity is never lowered because of confidence,
-    and findings are never silently dropped.  Unconfirmed blind probes are
-    reported as UNCERTAIN with their original severity and an explicit
-    ``filter_reason`` so the reader can judge them.
+    and findings are never silently dropped.
 
 ``conservative``
     Legacy behaviour kept behind an explicit switch for deployments that
@@ -45,27 +43,11 @@ def is_honest(*, settings: Any | None = None) -> bool:
     return mode(settings=settings) == "honest"
 
 
-def unconfirmed_oob_reason(finding: Any) -> str:
-    """Return the filter reason for an unconfirmed OOB finding.
-
-    The reason is derived from ``oob_poll_status`` so the report never
-    claims "no callback" for a probe that was never polled, and never
-    conflates a DNS-only lookup with a real callback.
-    """
-    status = str(getattr(finding, "oob_poll_status", "") or "").lower()
-    if status == "dns_only":
-        return "oob-dns-only"
-    if status == "no_callback":
-        return "oob-no-callback"
-    return "oob-not-polled"
-
-
 def severity_for(
     declared: str,
     *,
     evidence_type: str = "static",
     confidence_score: int | None = None,
-    oob_confirmed: bool = False,
     settings: Any | None = None,
 ) -> str:
     """Return the severity a detector's result should be published with.
@@ -83,8 +65,6 @@ def severity_for(
     conf = int(confidence_score or 0)
     if evidence_type == "timing":
         return "MEDIUM" if conf < 80 else declared
-    if not oob_confirmed and evidence_type == "oob" and conf < 90:
-        return {"CRITICAL": "HIGH", "HIGH": "MEDIUM"}.get(declared, declared)
     return declared
 
 
@@ -102,45 +82,6 @@ def llm_verdict(data: Mapping[str, Any], *, settings: Any | None = None) -> str:
     if fp >= 65:
         return "FALSE_POSITIVE"
     return verdict
-
-
-def apply_unconfirmed_oob(
-    finding: Any,
-    *,
-    reason: str = "oob-no-callback",
-    settings: Any | None = None,
-) -> None:
-    """Mark a blind/OOB probe that was not confirmed.
-
-    ``reason`` distinguishes the honest cases:
-
-    * ``oob-no-callback`` — the collaborator was polled and no
-      interaction of any kind arrived.
-    * ``oob-dns-only`` — a DNS lookup was observed but no HTTP/TCP
-      callback; consistent with resolver prefetch, not exploitation.
-    * ``oob-not-polled`` — the probe was submitted but never polled
-      (collaborator unavailable, or no pending correlations).
-
-    Honest mode keeps the declared severity, sets an UNCERTAIN verdict and
-    leaves the finding in the main list with an explicit reason.  It is no
-    longer rewritten to INFO or locked.
-    """
-    if not hasattr(finding, "verdict"):
-        return
-    if is_honest(settings=settings):
-        finding.verdict = "UNCERTAIN"
-        finding.confidence = "LOW"
-        finding.confidence_score = 30
-        finding.filter_reason = reason
-        return
-    # Legacy behaviour (opt-in only).
-    finding._original_severity = finding.severity
-    finding.severity = "INFO"
-    finding.severity_locked = True
-    finding.verdict = "UNCERTAIN"
-    finding.confidence = "LOW"
-    finding.confidence_score = 0
-    finding.filter_reason = reason
 
 
 def should_drop_on_llm(data: Mapping[str, Any], *, settings: Any | None = None) -> bool:
@@ -176,8 +117,6 @@ __all__ = [
     "is_honest",
     "severity_for",
     "llm_verdict",
-    "apply_unconfirmed_oob",
-    "unconfirmed_oob_reason",
     "should_drop_on_llm",
     "is_exportable",
     "filtered_count_threshold_aware",

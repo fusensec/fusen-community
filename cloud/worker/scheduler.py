@@ -1,9 +1,7 @@
 """Nightly retention scheduler.
 
-Runs once per day at a configurable UTC hour. Everything is
-idempotent — if the process dies mid-run, the next run picks up
-where it left off (trials whose S3 deletions succeeded are gone;
-the rest are retried).
+Runs once per day at a configurable UTC hour. Community has no
+subscription expiry, so the retention pass is a no-op by design.
 
 Config:
   SCANNER_RETENTION_ENABLED=true        — set to false to disable
@@ -66,6 +64,51 @@ async def _run_once() -> None:
                 logger.warning("Retention error: %s", err)
         except Exception:
             logger.exception("Retention: pass failed")
+        await run_due_schedules()
+
+
+async def run_due_schedules() -> None:
+    """Enqueue enabled schedules whose next_run_at has passed."""
+    from datetime import datetime, timezone
+    from pathlib import Path as FsPath
+    from sqlalchemy import select
+
+    from cloud.api.routes.schedules import next_run
+    from cloud.db.models.schedule import ScanSchedule
+    from cloud.db.session import get_session_factory, init_engine
+    from cloud.services import queue_service, scan_service
+
+    init_engine()
+    factory = get_session_factory()
+    now = datetime.now(timezone.utc)
+    async with factory() as db:
+        rows = list((await db.execute(
+            select(ScanSchedule).where(
+                ScanSchedule.enabled.is_(True),
+                ScanSchedule.next_run_at.isnot(None),
+                ScanSchedule.next_run_at <= now,
+            )
+        )).scalars().all())
+        for s in rows:
+            try:
+                source_type = "url" if s.scan_type in ("dast", "image") else "upload"
+                meta = {
+                    "repo_name": s.repo_name,
+                    "filename": FsPath(s.target).name if source_type == "upload" else "",
+                }
+                scan = await scan_service.create_scan(
+                    db, user_id=s.user_id, scan_type=s.scan_type,
+                    source_type=source_type, source_ref=s.target,
+                    source_meta=meta, scan_config=s.scan_config or {},
+                    org_id=s.org_id,
+                )
+                queue_service.enqueue_scan(str(scan.id), s.scan_type)
+                s.last_run_at = now
+                s.next_run_at = next_run(s.cron)
+                logger.info("Schedule %s enqueued scan %s", s.id, scan.id)
+            except Exception as exc:
+                logger.exception("Schedule %s failed: %s", s.id, exc)
+        await db.commit()
 
 
 def main() -> None:

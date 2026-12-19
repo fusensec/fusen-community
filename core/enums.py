@@ -112,7 +112,6 @@ class EvidenceType(str, Enum):
     STATIC = "static"
     VISUAL = "visual"
     TIMING = "timing"
-    OOB = "oob"
 
 
 class FindingSource(str, Enum):

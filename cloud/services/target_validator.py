@@ -1,6 +1,6 @@
 """Validate DAST target URLs against a blocklist.
 
-Prevents trial users from pointing the scanner at sensitive
+Prevents users from pointing the scanner at sensitive
 targets (government, banks, social media, cloud metadata) that
 would create legal liability for the operator.
 

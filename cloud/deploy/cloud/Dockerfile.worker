@@ -1,4 +1,7 @@
-FROM mcr.microsoft.com/playwright/python:v1.48.0-jammy
+# The base image only provides browser system libraries. Chromium itself is
+# installed at build time from the resolved Playwright version below, so any
+# host OS / base tag works without version coupling.
+FROM mcr.microsoft.com/playwright/python:v1.61.0-jammy
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -32,6 +35,11 @@ RUN pip install --upgrade pip \
 COPY cloud/deploy/cloud/requirements-cloud.txt ./requirements-cloud.txt
 RUN pip install -r requirements-cloud.txt
 
+
+# Browsers are installed from the resolved Playwright version, not from the
+# base image. This works on any host OS/Docker base and avoids revision skew.
+RUN python -m playwright install chromium
+
 # --- Semgrep ---
 RUN pip install semgrep \
     || echo "semgrep install failed; SAST will report 0 findings"
@@ -39,7 +47,7 @@ RUN pip install semgrep \
 # Semgrep Pro engine binaries. The token is supplied at build time
 # from the deployment's SEMGREP_APP_TOKEN (compose build args). A
 # missing token is a hard build failure — no silent OSS fallback.
-ARG SKIP_SEMGREP_PRO=0
+ARG SKIP_SEMGREP_PRO=1
 ARG SEMGREP_APP_TOKEN=""
 RUN if [ "$SKIP_SEMGREP_PRO" = "1" ]; then \
         echo "SKIP_SEMGREP_PRO=1: using Semgrep OSS engine"; \
@@ -151,35 +159,5 @@ RUN bash -c 'set -e; \
         exit 1; \
     fi; \
     echo "Retire.js DB OK"'
-
-# --- Exploit confirmation engine + signatures ---
-ARG NUCLEI_VERSION=3.11.1
-RUN bash -c 'set -e; \
-    ARCH=$(dpkg --print-architecture); \
-    case "$ARCH" in \
-        amd64) NUCLEI_ARCH="amd64" ;; \
-        arm64) NUCLEI_ARCH="arm64" ;; \
-        *)     NUCLEI_ARCH="amd64" ;; \
-    esac; \
-    URL="https://github.com/projectdiscovery/nuclei/releases/download/v${NUCLEI_VERSION}/nuclei_${NUCLEI_VERSION}_linux_${NUCLEI_ARCH}.zip"; \
-    echo "Downloading exploit-confirmation engine from ${URL}"; \
-    for i in 1 2 3; do \
-        if curl -fsSL --connect-timeout 15 --retry 3 "$URL" -o /tmp/nuclei.zip; then \
-            python3 -c "import zipfile,os; z=zipfile.ZipFile(\"/tmp/nuclei.zip\"); \
-                m=next(n for n in z.namelist() if os.path.basename(n)==\"nuclei\"); \
-                open(\"/usr/local/bin/nuclei\",\"wb\").write(z.read(m))" && \
-            chmod +x /usr/local/bin/nuclei && \
-            nuclei -version && \
-            rm -f /tmp/nuclei.zip && \
-            exit 0; \
-        fi; \
-        sleep 5; \
-    done; \
-    echo "Exploit-confirmation engine install FAILED"; exit 1'
-
-ARG NUCLEI_TEMPLATES_REF=v10.5.2
-RUN python -m dast.exploit.download /opt/nuclei-templates ${NUCLEI_TEMPLATES_REF}
-ENV NUCLEI_TEMPLATES_DIR=/opt/nuclei-templates
-RUN mkdir -p /root && ln -sfn /opt/nuclei-templates /root/nuclei-templates
 
 CMD ["python", "-m", "cloud.worker.entrypoint"]

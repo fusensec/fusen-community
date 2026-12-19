@@ -1,4 +1,4 @@
-name: securityscanner-cloud
+name: fusen-cloud
 
 services:
   postgres:
@@ -49,10 +49,12 @@ services:
     build:
       context: ../../..
       dockerfile: cloud/deploy/cloud/Dockerfile.api
-    image: securityscanner-cloud-api:latest
+    image: fusen-cloud-api:latest
     restart: unless-stopped
     env_file:
       - .env
+    dns:
+      - ${SCANNER_DNS_RESOLVER:-1.1.1.1}
     depends_on:
       postgres:
         condition: service_healthy
@@ -84,7 +86,7 @@ services:
     build:
       context: ../../../web
       dockerfile: Dockerfile
-    image: securityscanner-cloud-web:latest
+    image: fusen-cloud-web:latest
     restart: unless-stopped
     depends_on:
       - api
@@ -102,9 +104,9 @@ services:
       context: ../../..
       dockerfile: cloud/deploy/cloud/Dockerfile.worker
       args:
-        SKIP_SEMGREP_PRO: ${SKIP_SEMGREP_PRO:-0}
+        SKIP_SEMGREP_PRO: ${SKIP_SEMGREP_PRO:-1}
         SEMGREP_APP_TOKEN: ${SEMGREP_APP_TOKEN:-}
-    image: securityscanner-cloud-worker:latest
+    image: fusen-cloud-worker:latest
     restart: unless-stopped
     env_file:
       - .env
@@ -126,16 +128,15 @@ services:
       - ../../../pyproject.toml:/app/pyproject.toml:ro
       - trivy_cache:/var/lib/trivy
       - scanner_data:/app/data
-      - nuclei_templates:/opt/nuclei-templates
 
   scheduler:
     build:
       context: ../../..
       dockerfile: cloud/deploy/cloud/Dockerfile.worker
       args:
-        SKIP_SEMGREP_PRO: ${SKIP_SEMGREP_PRO:-0}
+        SKIP_SEMGREP_PRO: ${SKIP_SEMGREP_PRO:-1}
         SEMGREP_APP_TOKEN: ${SEMGREP_APP_TOKEN:-}
-    image: securityscanner-cloud-worker:latest
+    image: fusen-cloud-worker:latest
     restart: unless-stopped
     env_file:
       - .env
@@ -153,16 +154,15 @@ services:
     command: >
       sh -c "python -m cloud.worker.scheduler"
 
-  # Periodic refresh of Trivy DB, Retire DB, Nuclei templates and the
-  # vendored payload index. No-op when SCANNER_AIRGAP=true.
+  # Periodic refresh of the Trivy DB. No-op when SCANNER_AIRGAP=true.
   data-refresh:
     build:
       context: ../../..
       dockerfile: cloud/deploy/cloud/Dockerfile.worker
       args:
-        SKIP_SEMGREP_PRO: ${SKIP_SEMGREP_PRO:-0}
+        SKIP_SEMGREP_PRO: ${SKIP_SEMGREP_PRO:-1}
         SEMGREP_APP_TOKEN: ${SEMGREP_APP_TOKEN:-}
-    image: securityscanner-cloud-worker:latest
+    image: fusen-cloud-worker:latest
     restart: unless-stopped
     env_file:
       - .env
@@ -175,76 +175,12 @@ services:
       - ../../../dast:/app/dast
       - trivy_cache:/var/lib/trivy
       - scanner_data:/app/data
-      - nuclei_templates:/opt/nuclei-templates
     command: ["python", "-m", "cloud.worker.data_refresh"]
 
   # ====================================================================
-  # OOB collaborator (out-of-band DAST testing) — OPTIONAL
-  # ====================================================================
-  # Commented out by default. Uncomment to enable OOB testing in
-  # cloud DAST scans. Requires:
-  #
-  #   1. A public-facing IP reachable on DNS (53/tcp+udp), HTTP (80),
-  #      and HTTPS (443) by the targets you scan.
-  #   2. A domain whose NS records delegate to this IP. See the
-  #      README for delegation instructions.
-  #   3. SCANNER_OOB_* variables set in .env (see .env.example).
-  #
-  # Because the worker reaches the collaborator over the Docker
-  # network, use the service name "oob" as the server_url host:
-  #   SCANNER_OOB_SERVER_URL=http://oob:9443
-  #
-  # If the collaborator runs on a separate host (recommended for
-  # production), delete this service entirely and point
-  # SCANNER_OOB_SERVER_URL at the external host instead.
-  # ====================================================================
-  # oob:
-  #   image: projectdiscovery/interactsh-server:latest
-  #   restart: unless-stopped
-  #   command:
-  #     - "-ip"
-  #     - "${SCANNER_OOB_PUBLIC_IP:?set SCANNER_OOB_PUBLIC_IP}"
-  #     - "-domain"
-  #     - "${SCANNER_OOB_DOMAIN:?set SCANNER_OOB_DOMAIN}"
-  #   ports:
-  #     - "53:53/tcp"
-  #     - "53:53/udp"
-  #     - "80:80"
-  #     - "443:443"
-  #     - "127.0.0.1:9443:9443"
-  #   healthcheck:
-  #     test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9443/"]
-  #     interval: 30s
-  #     timeout: 5s
-  #     retries: 3
-  #     start_period: 20s
-
-  # Real Interactsh server for Nuclei OAST. Opt-in via
-  #   docker compose --profile interactsh up -d interactsh
-  # Stop the custom oob_server.py first — both need 53/80/443.
-  interactsh:
-    image: projectdiscovery/interactsh-server:latest
-    profiles: ["interactsh"]
-    restart: unless-stopped
-    command:
-      - "-ip"
-      - "${OAST_PUBLIC_IP:-}"
-      - "-d"
-      - "${OAST_DOMAIN:-}"
-      - "-t"
-      - "${OAST_AUTH_TOKEN:-}"
-      - "-sa"          # skip ACME for the test; API is HTTP on 9443
-    ports:
-      - "53:53/tcp"
-      - "53:53/udp"
-      - "80:80"
-      - "443:443"
-      - "9443:9443"
-
 volumes:
   pg_data:
   redis_data:
   minio_data:
   trivy_cache:
   scanner_data:
-  nuclei_templates:

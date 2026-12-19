@@ -36,36 +36,10 @@ TRIVY_CACHE_DIR = Path(
 RETIRE_DB_PATH = Path(
     os.environ.get("FUSEN_RETIRE_DB_PATH", "/app/data/retire_db.json")
 )
-NUCLEI_TEMPLATES_DIR = Path(
-    os.environ.get("NUCLEI_TEMPLATES_DIR", "/opt/nuclei-templates")
-)
-PAYLOAD_INDEX_PATH = Path(
-    os.environ.get(
-        "FUSEN_PAYLOAD_INDEX_PATH",
-        "/app/dast/data/payloads/index/payloads_index.json",
-    )
-)
 RETIRE_DB_URL = (
     "https://raw.githubusercontent.com/RetireJS/retire.js/master/"
     "repository/jsrepository.json"
 )
-NUCLEI_BINARY_PATH = Path(
-    os.environ.get("NUCLEI_BINARY_PATH", "/usr/local/bin/nuclei")
-)
-# Vendored payload collections. Only the PayloadsAllTheThings snapshot is
-# swapped; the waf-payload-mcp tree is left untouched.
-VENDOR_PAYLOADS_DIR = Path(
-    os.environ.get(
-        "FUSEN_VENDOR_PAYLOADS_DIR",
-        "/app/dast/data/payloads/vendor/PayloadsAllTheThings",
-    )
-)
-VENDOR_PAYLOADS_REPO = os.environ.get(
-    "FUSEN_VENDOR_PAYLOADS_REPO",
-    "https://github.com/swisskyrepo/PayloadsAllTheThings.git",
-)
-
-
 def _run_cmd(cmd: list[str], timeout: int = 900) -> tuple[bool, str]:
     """Run a command synchronously (called via asyncio.to_thread)."""
     try:
@@ -110,7 +84,6 @@ async def refresh_trivy() -> tuple[bool, str]:
 
 
 # Community refreshes only the Trivy vulnerability databases.
-# Retire/Nuclei/vendored-payload refreshes belong to Enterprise.
 _REFRESHERS: list[tuple[str, Callable[[], asyncio.Future]]] = [
     ("trivy", refresh_trivy),
 ]

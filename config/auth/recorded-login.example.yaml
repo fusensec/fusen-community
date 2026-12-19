@@ -1,0 +1,25 @@
+# Recorded login sequence example.
+# Use with --auth-config config/auth/recorded-login.example.yaml
+# or pass the same map as scan_config.auth from the GUI/API.
+auth:
+  type: form
+  login:
+    url: "https://app.example.com/login"
+    method: "POST"
+    fields:
+      username: "user@example.com"
+      password: "${SCANNER_TEST_PASSWORD}"
+    success:
+      url_contains: "/dashboard"
+    steps:
+      - type: wait_for
+        selector: "input[name=otp]"
+        timeout_ms: 10000
+      - type: fill
+        selector: "input[name=otp]"
+        value: "${SCANNER_TEST_OTP}"
+      - type: click
+        selector: "button[type=submit]"
+      - type: expect_url
+        url: "/dashboard"
+        timeout_ms: 15000

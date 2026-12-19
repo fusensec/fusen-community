@@ -5,10 +5,16 @@ import type { Scan } from "./api";
  *
  * - Upload scans (SAST / SCA / SECRETS / COMBINED): the uploaded filename
  * - URL scans (DAST): the target URL
+ * - Image scans: the image reference / registry URL
  * - Fallbacks: the raw source_ref, then "-"
  */
 export function scanSource(scan: Scan): string {
   const meta = (scan.source_meta || {}) as Record<string, unknown>;
+
+  // Image scans store the reference/URL in source_meta.image_ref. Some
+  // records have an empty source_ref, so prefer this for every source type.
+  const imageRef = meta.image_ref;
+  if (typeof imageRef === "string" && imageRef.trim()) return imageRef.trim();
 
   if (scan.source_type === "upload") {
     const name = meta.filename;

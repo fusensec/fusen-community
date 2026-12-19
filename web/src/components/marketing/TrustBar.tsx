@@ -1,9 +1,8 @@
 const strengths = [
   "Proof screenshots",
   "Honest severity",
-  "55 check families",
-  "OWASP LLM Top 10",
-  "PQC TLS inventory",
+  "47 check families",
+  "AI triage",
   "PDF / JSON / SARIF",
 ];
 

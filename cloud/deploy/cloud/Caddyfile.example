@@ -1,0 +1,19 @@
+# Example Caddyfile for Fusen — copy to /etc/caddy/Caddyfile
+fusen.example.com {
+    encode gzip
+    reverse_proxy 127.0.0.1:3000 {
+        header_up X-Forwarded-For {remote_host}
+        header_up X-Forwarded-Proto {scheme}
+    }
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "strict-origin-when-cross-origin"
+    }
+}
+
+# To use your own certificate instead of Let's Encrypt, replace the site block with:
+# fusen.example.com {
+#     tls /etc/ssl/fusen/fullchain.pem /etc/ssl/fusen/privkey.pem
+#     reverse_proxy 127.0.0.1:3000
+# }

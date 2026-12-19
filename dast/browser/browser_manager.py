@@ -36,12 +36,23 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
+import subprocess
+import sys
 import time
 from typing import Optional
 
 from playwright.async_api import (
     async_playwright, Browser, BrowserContext, Page, Playwright,
     Request, Response,
+)
+
+_BROWSER_MISSING_MSG = (
+    "Playwright Chromium is not installed for this Python environment. "
+    "Fusen requires playwright>=1.61.0 (any OS supported by that "
+    "version). Run `<venv>/bin/playwright install chromium` manually, "
+    "or allow automatic install with "
+    "SCANNER_PLAYWRIGHT_AUTO_INSTALL=true."
 )
 
 logger = logging.getLogger(__name__)
@@ -198,19 +209,70 @@ class BrowserManager:
         self._page: Optional[Page] = None
 
     # ----------------------------------------------------------------
+    @staticmethod
+    async def _on_dialog(dialog) -> None:
+        """Dismiss JS dialogs safely; never let them kill the driver."""
+        try:
+            await dialog.dismiss()
+        except Exception:
+            # Page/frame closed before the dialog could be dismissed.
+            pass
+    # ----------------------------------------------------------------
+    async def _launch_chromium(self) -> Browser:
+        """Launch Chromium, installing its pinned browser once if absent.
+
+        ``pip install`` installs the Playwright package but not the
+        browser binaries. This makes a fresh CLI install self-healing:
+        the first DAST run installs the matching browser automatically
+        instead of failing with "Executable doesn't exist".
+        """
+        kwargs = dict(
+            headless=self.config.headless_mode,
+            slow_mo=self.config.slow_mo,
+            args=[
+                "--disable-blink-features=AutomationControlled",
+                "--no-sandbox",
+            ],
+        )
+        try:
+            return await self._playwright.chromium.launch(**kwargs)
+        except Exception as exc:
+            if "Executable doesn't exist" not in str(exc):
+                raise
+            if os.getenv(
+                "SCANNER_PLAYWRIGHT_AUTO_INSTALL", "true",
+            ).strip().lower() in {"0", "false", "no", "off"}:
+                raise RuntimeError(_BROWSER_MISSING_MSG) from exc
+
+            logger.info(
+                "Playwright Chromium missing; installing it once "
+                "(playwright install chromium).",
+            )
+            try:
+                await asyncio.to_thread(
+                    subprocess.run,
+                    [sys.executable, "-m", "playwright", "install", "chromium"],
+                    check=True,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.STDOUT,
+                    timeout=600,
+                )
+            except Exception as install_exc:
+                raise RuntimeError(
+                    _BROWSER_MISSING_MSG
+                    + " Automatic install failed (offline?). Copy the "
+                      "browser cache from an online machine into "
+                      "~/.cache/ms-playwright/, or run "
+                      "`playwright install chromium` manually."
+                ) from install_exc
+            return await self._playwright.chromium.launch(**kwargs)
+    # ----------------------------------------------------------------
     async def launch(self) -> None:
         if self._playwright is None:
             self._playwright = await async_playwright().start()
 
         if self._browser is None:
-            self._browser = await self._playwright.chromium.launch(
-                headless=self.config.headless_mode,
-                slow_mo=self.config.slow_mo,
-                args=[
-                    "--disable-blink-features=AutomationControlled",
-                    "--no-sandbox",
-                ],
-            )
+            self._browser = await self._launch_chromium()
 
         if self._context is None:
             self._context = await self._browser.new_context(
@@ -230,6 +292,14 @@ class BrowserManager:
                 "{ get: () => undefined });"
             )
             await self._context.add_init_script(_XHR_HOOK)
+            # JS alert/confirm/prompt dialogs are common on scanned
+            # apps. Playwright auto-dismisses them if no handler is
+            # registered, but that raises an unhandled rejection in
+            # the Node driver when the page has already closed
+            # ("Page.handleJavaScriptDialog: Not attached to an active
+            # page") and kills the whole scan. Handle them ourselves
+            # and ignore the benign "page gone" error.
+            self._context.on("dialog", self._on_dialog)
 
         if self._page is None:
             self._page = await self._context.new_page()

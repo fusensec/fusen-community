@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -24,13 +25,11 @@ from shared.severity import (
 )
 from shared.text_utils import clean_text
 from shared.verdict_policy import (
-    apply_unconfirmed_oob,
     filtered_count_threshold_aware,
     is_honest,
     llm_verdict,
     severity_for,
     should_drop_on_llm,
-    unconfirmed_oob_reason,
 )
 
 from .attack_taxonomy import build_taxonomy
@@ -77,10 +76,6 @@ from .checks import (
     TlsConfigCheck, MethodCheck, RaceConditionCheck,
 )
 from .checks.default_pages_checks import DefaultPagesCheck
-from .checks.blind_xxe_checks import BlindXxeCheck
-from .checks.blind_ssrf_checks import BlindSsrfCheck
-from .checks.blind_rce_checks import BlindRceCheck
-from .checks.blind_sqli_checks import BlindSqliCheck
 from .injectors.confirmer import FindingConfirmer
 from .injectors.vuln_types import get as get_vuln_type
 from .parallel import gather_limited
@@ -98,12 +93,6 @@ from .api import (
 )
 
 from .tech_stack import TechStack, detect_tech_stack
-
-from .oob import (
-    OOBClient,
-    OOBCorrelator,
-    SqliteOOBStore,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -160,62 +149,6 @@ _PARALLEL_SAFE_CHECKS = {
     "race-condition", "websocket-cswsh", "clickjacking",
     "request-smuggling", "stored-xss",
 }
-
-# --- Round-2 Issue 4: poll timeout cap ---
-_OOB_BULK_THRESHOLD = 20
-_OOB_BULK_TIMEOUT_SECONDS = 90
-_OOB_SKIP_POLL_THRESHOLD = 200
-
-
-# ====================================================================
-# CHANGED — DAST fallback classification
-# ====================================================================
-# The set of classes the in-house DAST attempts. Used to compute
-# ``missing_dast_classes`` before the Nuclei pass, so the exploit
-# engine can widen its scope exactly where the primary engine
-# found nothing. Keep this list in sync with the classes the
-# scanner can actually confirm; adding a class the scanner never
-# tries would let Nuclei run subtags for attacks already covered.
-_DAST_CONFIRMABLE_CLASSES = (
-    "sqli", "xss", "ssrf", "crlf", "lfi", "open_redirect", "ssti",
-)
-
-# Map confirmed rule IDs back to the class they belong to. The
-# match is case-insensitive against the substring so
-# ``DAST:XHR:XSS-CONFIRMED`` and ``DAST:OPENAPI:XSS-CONFIRMED``
-# both map to ``xss``.
-_DAST_CLASS_PATTERNS = {
-    "sqli":          ("SQLI", "SQL-INJECTION"),
-    "xss":           ("XSS",),
-    "ssrf":          ("SSRF",),
-    "crlf":          ("CRLF",),
-    "lfi":           ("LFI", "PATH-TRAVERSAL"),
-    "open_redirect": ("OPEN-REDIRECT", "OPEN_REDIRECT"),
-    "ssti":          ("SSTI",),
-}
-
-
-def _compute_missing_dast_classes(
-    findings: List[Finding],
-) -> List[str]:
-    """Return the classes the scanner did NOT confirm.
-
-    Consumed by ``run_nuclei(..., missing_dast_classes=...)`` so
-    the exploit engine can run its DAST subtags for those classes.
-    Conservative: a class is only "confirmed" when a finding has
-    the class token in its rule ID and evidence_type != ``oob``
-    (blind probes count separately — see ``_blind_dast_classes``).
-    """
-    seen: set = set()
-    for f in findings:
-        if (f.source or "").upper() != "DAST":
-            continue
-        rid = (f.rule_id or "").upper()
-        for cls, tokens in _DAST_CLASS_PATTERNS.items():
-            if any(tok in rid for tok in tokens):
-                seen.add(cls)
-    return [c for c in _DAST_CONFIRMABLE_CLASSES if c not in seen]
-
 
 async def _check_url_reachable(url: str) -> tuple:
     import asyncio
@@ -400,15 +333,6 @@ class DastScanner:
         self._waf_name: str = ""
         self.tech_stack: TechStack = TechStack()
 
-        # OOB outcome tracking. The report must be able to say whether
-        # the collaborator was usable and whether polling happened.
-        self._oob_status: str = "not_configured"
-        self._oob_confirmed: int = 0
-        self._oob_dns_only: int = 0
-        self._oob_pending: int = 0
-
-        self.oob_correlator: Optional[OOBCorrelator] = None
-
     async def scan(
         self,
         target_url: str,
@@ -446,52 +370,6 @@ class DastScanner:
                 f"({err or 'no response'})"
             )
         self.progress.finish("reachable")
-
-        if getattr(self.config, "oob", None) and self.config.oob.enabled:
-            try:
-                oob_client = OOBClient(
-                    server_url=self.config.oob.server_url,
-                    auth_token=self.config.oob.auth_token,
-                    oob_domain=self.config.oob.oob_domain,
-                )
-                if not oob_client.is_usable:
-                    logger.warning(
-                        "OOB enabled in config but probe failed; "
-                        "continuing with OOB disabled."
-                    )
-                    self.oob_correlator = None
-                    self._oob_status = "unavailable"
-                    # Previously this was only logged, so the PDF's
-                    # component line still said "OOB collaborator
-                    # enabled" while every blind probe was skipped.
-                    self.warnings.append(
-                        "OOB collaborator unavailable: the auth probe "
-                        "to the callback server failed, so blind "
-                        "injection probes were not tested."
-                    )
-                else:
-                    oob_store = SqliteOOBStore(self.config.oob.store_path)
-                    self.oob_correlator = OOBCorrelator(
-                        client=oob_client,
-                        store=oob_store,
-                        poll_interval_seconds=self.config.oob.poll_interval_seconds,
-                        poll_timeout_seconds=self.config.oob.poll_timeout_seconds,
-                    )
-                    self._oob_status = "no_probes"
-                    logger.info(
-                        "OOB enabled: collaborator=%s domain=%s",
-                        self.config.oob.server_url,
-                        self.config.oob.oob_domain,
-                    )
-            except Exception as e:
-                logger.error(
-                    "OOB client construction failed: %s — continuing disabled", e,
-                )
-                self.oob_correlator = None
-                self._oob_status = "unavailable"
-                self.warnings.append(
-                    f"OOB collaborator unavailable: {e}"
-                )
 
         bm = BrowserManager(self.config)
         self.progress.start("Launching browser")
@@ -675,9 +553,6 @@ class DastScanner:
 
         filtered_findings: List[Finding] = []
 
-        findings, oob_dropped = self._filter_unconfirmed_oob(findings)
-        filtered_findings.extend(oob_dropped)
-
         if self.llm and self.llm.available and findings:
             findings, llm_dropped = self._enrich_findings(
                 findings, target_host=target_host,
@@ -715,8 +590,21 @@ class DastScanner:
             )
             tech_stack_cms = self.tech_stack.cms or ""
 
+        if self._pages_scanned == 0:
+            # A zero-page crawl (WAF block, error page, off-scope
+            # redirect) must never read as a clean scan. Landing-page
+            # library SCA still runs (see _run_pipeline), but every
+            # per-page check was skipped.
+            self.warnings.append(
+                "Crawler yielded 0 pages: per-page DAST checks did "
+                "not run (possible WAF block, error page, or "
+                "off-scope redirect). Only landing-page checks "
+                "such as client-library SCA were performed."
+            )
+
         summary = ScanSummary(
             target=target_url,
+            warnings=list(self.warnings),
             scan_type="DAST",
             scan_date=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             duration_seconds=time.time() - started,
@@ -747,14 +635,6 @@ class DastScanner:
             tech_stack_languages=tech_stack_languages,
             tech_stack_frameworks=tech_stack_frameworks,
             tech_stack_cms=tech_stack_cms,
-            oob_poller_status=self._oob_status,
-            oob_configured=bool(
-                getattr(self.config, "oob", None)
-                and self.config.oob.enabled
-            ),
-            oob_confirmed_count=self._oob_confirmed,
-            oob_dns_only_count=self._oob_dns_only,
-            oob_pending_count=self._oob_pending,
         )
         summary.recompute_counts()
         self.progress.finish()
@@ -808,73 +688,6 @@ class DastScanner:
 
         return summary
 
-    def _filter_unconfirmed_oob(
-        self, findings: List[Finding],
-    ) -> Tuple[List[Finding], List[Finding]]:
-        kept: List[Finding] = []
-        dropped: List[Finding] = []
-
-        confirmed = 0
-        dns_only = 0
-        for f in findings:
-            if (f.evidence_type or "").lower() != "oob":
-                kept.append(f)
-                continue
-            status = (f.oob_poll_status or "").lower()
-            if status == "confirmed":
-                confirmed += 1
-                kept.append(f)
-                continue
-            if status == "dns_only":
-                dns_only += 1
-
-            # Honest mode keeps the declared severity and reports
-            # UNCERTAIN instead of rewriting the finding to a locked
-            # INFO item. The reason must match what actually happened:
-            # "no callback" is a lie for a probe that was never polled.
-            reason = unconfirmed_oob_reason(f)
-            apply_unconfirmed_oob(f, reason=reason)
-
-            if reason == "oob-dns-only":
-                note = (
-                    "A DNS lookup for the payload host was observed, "
-                    "but the target never fetched the payload over "
-                    "HTTP. Consistent with resolver/middlebox "
-                    "prefetch; not confirmed as exploitable. Retained "
-                    "for audit only."
-                )
-            elif reason == "oob-not-polled":
-                note = (
-                    "Blind probe was submitted, but the collaborator "
-                    "was not polled for this correlation (OOB "
-                    "unavailable or no pending correlations). "
-                    "Exploitability was not tested."
-                )
-            else:
-                note = (
-                    "Blind probe submitted but no out-of-band callback "
-                    "was received within the poll timeout. Not "
-                    "confirmed as exploitable; retained for audit only."
-                )
-            f.reasoning = (
-                (f.reasoning + "\n\n" + note)
-                if f.reasoning else note
-            )
-            dropped.append(f)
-
-        self._oob_confirmed = confirmed
-        self._oob_dns_only = dns_only
-        self._oob_pending = len(dropped) - dns_only
-
-        if dropped:
-            logger.info(
-                "OOB: %d unconfirmed probe(s) moved to filtered "
-                "(dns-only=%d, not-polled=%d)",
-                len(dropped), dns_only,
-                len(dropped) - dns_only,
-            )
-        return kept, dropped
-
     async def _run_page_checks(
         self, checks, page, context, url, target_host, rate,
     ) -> List[Finding]:
@@ -920,15 +733,10 @@ class DastScanner:
     ) -> List[Finding]:
         """Discover hidden/undocumented parameters on crawled endpoints.
 
-        This is response-difference discovery, not a blind-SSRF spray:
-        for each endpoint we establish a baseline response, then submit
-        each candidate parameter name with a benign value and compare
-        status, body hash and body length. Only a real difference (or an
-        OOB callback on URL-shaped parameters) produces a finding.
-
-        A handful of URL-shaped names additionally receive an OOB payload
-        when a correlator is available; those findings are registered
-        before sending and are only confirmed by the poller.
+        Response-difference discovery only: for each endpoint we establish
+        a baseline response, then submit each candidate parameter name with
+        a benign value and compare status, body hash and body length. Only
+        a real difference produces a finding.
         """
         from urllib.parse import urlparse, urlunparse, parse_qsl, urlencode
         import hashlib
@@ -1024,51 +832,6 @@ class DastScanner:
                 )
                 break  # one confirmed hidden param per endpoint is enough
 
-            # URL-shaped parameters: optional OOB confirmation, only when
-            # the response-difference probe did not already find one.
-            if self.oob_correlator and not any(
-                f.url == base for f in findings
-            ):
-                for param in sorted(names):
-                    if not any(
-                        h in param.lower() for h in (
-                            "url", "uri", "link", "callback", "webhook", "feed",
-                        )
-                    ):
-                        continue
-                    finding = Finding(
-                        source=FindingSource.DAST.value,
-                        rule_id="DAST:BLIND_SSRF-CONFIRMED",
-                        category="Blind SSRF", url=base, field_name=param,
-                        severity="HIGH", confidence="LOW", confidence_score=0,
-                        description=(
-                            f"Blind SSRF payload sent to hidden URL-shaped "
-                            f"parameter '{param}'. Awaiting callback."
-                        ),
-                        evidence=f"Param: {param}",
-                        evidence_type=EvidenceType.OOB.value,
-                        verdict="UNCERTAIN",
-                    )
-                    cid = self.oob_correlator.register_injection(
-                        finding, str(getattr(self.config, "_scan_id", "") or "unknown"),
-                        "blind_ssrf",
-                    )
-                    payload_url = f"http://{self.oob_correlator.client.oob_host(cid)}/"
-                    pairs = [(k, v) for k, v in original if k != param]
-                    pairs.append((param, payload_url))
-                    test_url = urlunparse((
-                        parsed.scheme, parsed.netloc, parsed.path,
-                        parsed.params, urlencode(pairs), parsed.fragment,
-                    ))
-                    try:
-                        await bm.context.request.get(
-                            test_url, timeout=5000, max_redirects=0,
-                        )
-                    except Exception:
-                        continue
-                    findings.append(finding)
-                    break
-
         return findings
 
     def _enrich_findings(
@@ -1132,37 +895,62 @@ class DastScanner:
         # thread-safe (RLock-protected in OllamaClient); applying results
         # back to findings stays in the single-threaded loop below.
         enrichment_results = {}
-        enrich_targets = [
-            f for f in to_enrich
-            if not (
-                f.oob_poll_status == "confirmed"
-                and f.verdict == "TRUE_POSITIVE"
-            )
-        ]
+        enrich_targets = list(to_enrich)
         if enrich_targets and getattr(self, "llm", None):
             workers = max(1, min(
                 8, int(getattr(self.config, "ollama_max_workers", 1) or 1),
             ))
+            # A slow local model must not stall the whole scan. Bound the
+            # total triage time and each individual call; findings that are
+            # not enriched are still kept with their original verdict.
+            budget_s = max(1, int(
+                os.getenv("SCANNER_DAST_LLM_BUDGET_SECONDS")
+                or getattr(self.config, "dast_llm_triage_budget_seconds", 180)
+                or 180
+            ))
+            call_timeout_s = max(5, min(
+                int(getattr(self.config, "ollama_timeout_ms", 120_000)) // 1000,
+                budget_s,
+            ))
+            deadline = time.monotonic() + budget_s
+            executor = ThreadPoolExecutor(max_workers=workers)
+            futures = {}
             try:
-                with ThreadPoolExecutor(max_workers=workers) as executor:
-                    futures = {
-                        executor.submit(
-                            self.llm.enrich_dast,
-                            vuln_type=(f.category or "finding").lower(),
-                            evidence=f.evidence or f.description,
-                            payload=f.payload or "",
-                            snippet=f.evidence or "",
-                        ): id(f)
-                        for f in enrich_targets
-                    }
-                    for future in as_completed(futures):
+                futures = {
+                    executor.submit(
+                        self.llm.enrich_dast,
+                        vuln_type=(f.category or "finding").lower(),
+                        evidence=f.evidence or f.description,
+                        payload=f.payload or "",
+                        snippet=f.evidence or "",
+                    ): id(f)
+                    for f in enrich_targets
+                }
+                try:
+                    for future in as_completed(futures, timeout=budget_s):
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            break
                         try:
-                            enrichment_results[futures[future]] = future.result()
+                            enrichment_results[futures[future]] = (
+                                future.result(timeout=min(call_timeout_s, remaining))
+                            )
                         except Exception as ex:
                             logger.debug("Parallel enrich failed: %s", ex)
                             enrichment_results[futures[future]] = None
+                except Exception as ex:
+                    logger.warning(
+                        "LLM triage budget exhausted after %ds (%s); "
+                        "keeping remaining findings unenriched",
+                        budget_s, type(ex).__name__,
+                    )
             except Exception as ex:
                 logger.debug("Parallel enrichment setup failed: %s", ex)
+            finally:
+                for future in futures:
+                    if not future.done():
+                        future.cancel()
+                executor.shutdown(wait=False, cancel_futures=True)
 
         kept: List[Finding] = []
         dropped: List[Finding] = []
@@ -1185,17 +973,6 @@ class DastScanner:
                     )
                     last_logged_pct = triage_pct
                 processed_ids.add(id(f))
-
-                if (
-                    f.oob_poll_status == "confirmed"
-                    and f.verdict == "TRUE_POSITIVE"
-                ):
-                    kept.append(f)
-                    self.progress.update(
-                        current=i,
-                        detail=f"OOB-confirmed {f.rule_id[:20]}",
-                    )
-                    continue
 
                 try:
                     e = enrichment_results.get(id(f))
@@ -1406,17 +1183,12 @@ class DastScanner:
         mass_assign_check = MassAssignmentCheck(self.config, confirmer)
         csv_check = CsvInjectionCheck(self.config, confirmer)
         proto_pollution_check = PrototypePollutionCheck(self.config, confirmer)
-        log4shell_check = Log4shellCheck(
-            self.config, confirmer,
-            oob_correlator=self.oob_correlator,
-        )
+        log4shell_check = Log4shellCheck(self.config, confirmer)
 
         # Previously unwired checks — now registered so their logic runs.
         clickjacking_check = ClickjackingCheck(self.config)
         path_bypass_check = PathBypassCheck(self.config)
-        reset_poisoning_check = PasswordResetPoisoningCheck(
-            self.config, oob_correlator=self.oob_correlator,
-        )
+        reset_poisoning_check = PasswordResetPoisoningCheck(self.config)
 
         # Missing-attacks priority classes.
         upload_check = FileUploadCheck(self.config, confirmer=confirmer)
@@ -1465,6 +1237,10 @@ class DastScanner:
             if allowed:
                 legacy_checks.append(check)
 
+        from .checks.api_fuzz_checks import ApiFuzzCheck
+        if bool(getattr(self.config, "fuzz_enabled", False)):
+            legacy_checks.append(ApiFuzzCheck(self.config))
+
         page_scoped_attack_checks = self._taxonomy.filter_checks(
             (
             host_header_check,
@@ -1492,34 +1268,54 @@ class DastScanner:
             self.config,
         )
 
-        # Tech stack must be passed to the blind checks, otherwise their
-        # stack-relevance gating is silently disabled (tech_stack=None
-        # makes every class "relevant").
-        blind_checks = self._taxonomy.filter_checks(
-            (
-            BlindXxeCheck(
-                self.config, oob_correlator=self.oob_correlator,
-                tech_stack=self.tech_stack,
-            ),
-            BlindSsrfCheck(
-                self.config, oob_correlator=self.oob_correlator,
-                tech_stack=self.tech_stack,
-            ),
-            BlindRceCheck(
-                self.config, oob_correlator=self.oob_correlator,
-                tech_stack=self.tech_stack,
-            ),
-            BlindSqliCheck(
-                self.config, oob_correlator=self.oob_correlator,
-                tech_stack=self.tech_stack,
-            ),
-            ),
-            self.tech_stack,
-            self.config,
-        )
-
         findings: List[Finding] = []
         pages = 0
+
+        # Landing-page library SCA, before (and independent of) the
+        # crawl. Previously ClientLibraryCheck only ran inside the
+        # crawl loop, so a crawl that yielded zero pages -- e.g. an
+        # F5/WAF block or error page on the start URL, as seen on
+        # businessonline.eand.ae (pages_scanned=0, Wappalyzer still
+        # reporting jQuery/jQuery UI/Dojo) -- silently produced no
+        # vulnerable-library findings at all. The Wappalyzer versions
+        # from tech-stack detection are resolved through the same
+        # cascade; per-page runs later are de-duplicated by
+        # (library, CVE) in _deduplicate().
+        library_ok, library_reason = self._taxonomy.should_run(
+            "client-library-check", self.tech_stack, self.config,
+        )
+        if library_ok:
+            try:
+                findings.extend(
+                    await library_check.run(
+                        bm.page, bm.context, target_url, target_host,
+                    )
+                )
+                wapp_candidates = (
+                    ClientLibraryCheck.candidates_from_wappalyzer(
+                        getattr(self.tech_stack, "wappalyzer", {}),
+                    )
+                )
+                if wapp_candidates:
+                    findings.extend(
+                        await library_check.check_candidates(
+                            wapp_candidates, target_url,
+                        )
+                    )
+            except Exception as e:
+                logger.warning(
+                    "Landing-page library check failed for %s: %s",
+                    target_url, e,
+                )
+                self.warnings.append(
+                    f"Landing-page client-library check failed: {e}"
+                )
+        else:
+            logger.info(
+                "Client-library check skipped: %s "
+                "(quick profile disables it; use --profile normal)",
+                library_reason,
+            )
 
         parsed_target = urlparse(target_url)
         target_port = parsed_target.port or (
@@ -1557,30 +1353,6 @@ class DastScanner:
                         target_host, rate,
                     )
                 )
-
-                if _is_static_asset_url(url) or not await _page_is_html(
-                    page_obj,
-                ):
-                    # No server-side interpreter is running for a
-                    # static file or document, so blind injection
-                    # probes there only generate noise.
-                    logger.debug(
-                        "Skipping blind probes on non-HTML/static "
-                        "resource: %s", url,
-                    )
-                else:
-                    for check in blind_checks:
-                        try:
-                            findings.extend(
-                                await check.run(
-                                    page_obj, bm.context, url, target_host,
-                                )
-                            )
-                        except Exception as e:
-                            logger.debug(
-                                "Blind check %s failed on %s: %s",
-                                check.name, url, e,
-                            )
 
                 injector_ok, _ = self._taxonomy.should_run(
                     "injector-stage", self.tech_stack, self.config,
@@ -1687,114 +1459,6 @@ class DastScanner:
                 if batch:
                     findings.extend(batch)
 
-        oob_task = None
-        if self.oob_correlator is not None:
-            scan_id = getattr(self.config, "_scan_id", "") or "unknown"
-            try:
-                pending_count = len(
-                    self.oob_correlator.store.pending(scan_id)
-                )
-                effective_timeout = self.config.oob.poll_timeout_seconds
-
-                # Skipping OOB polling at high pending volumes created
-                # systematic false negatives: every pending probe was
-                # finalised as no_callback without ever checking for an
-                # actual callback. Honest mode always polls pending
-                # correlations, scaling the poll budget via the configured
-                # timeout instead of skipping.
-                configured_poll_timeout = int(getattr(
-                    self.config.oob, "poll_timeout_seconds",
-                    effective_timeout,
-                ))
-
-                if (not is_honest()) and pending_count > _OOB_SKIP_POLL_THRESHOLD:
-                    # Legacy-conservative branch only (opt-in): kept for
-                    # deployments that still want the old volume shortcut.
-                    logger.info(
-                        "OOB: skipping poll — %d pending "
-                        "correlation(s). This volume indicates the "
-                        "target does not execute out-of-band "
-                        "payloads. Marking all pending probes as "
-                        "no_callback.",
-                        pending_count,
-                    )
-                    self.progress.start("OOB callback check")
-                    self.oob_correlator.finalize_pending(findings)
-                    try:
-                        self.oob_correlator.store.purge_scan(scan_id)
-                    except Exception as purge_err:
-                        logger.debug(
-                            "OOB: purge_scan failed: %s", purge_err,
-                        )
-                    self.progress.finish(
-                        f"skipped ({pending_count} pending)"
-                    )
-                    self._oob_status = "ok"
-                else:
-                    if is_honest():
-                        # Always poll in honest mode; scale the poll budget
-                        # with the configured timeout rather than skipping.
-                        effective_timeout = configured_poll_timeout
-                        logger.info(
-                            "OOB: polling %d pending correlation(s) with "
-                            "configured timeout=%ds",
-                            pending_count, effective_timeout,
-                        )
-                    elif pending_count > _OOB_BULK_THRESHOLD:
-                        effective_timeout = min(
-                            effective_timeout,
-                            _OOB_BULK_TIMEOUT_SECONDS,
-                        )
-                        logger.info(
-                            "OOB: capping poll timeout to %ds "
-                            "(%d pending — mostly brute-force probes)",
-                            effective_timeout, pending_count,
-                        )
-
-                    self.progress.start("OOB callback check")
-                    # Polling blocks for the timeout budget; run it in a
-                    # thread so it overlaps with the Nuclei subprocess.
-                    oob_task = asyncio.create_task(
-                        asyncio.to_thread(
-                            lambda: self.oob_correlator.poll_and_resolve(
-                                findings, scan_id,
-                                timeout_override=effective_timeout,
-                            )
-                        )
-                    )
-            except Exception as e:
-                logger.exception(
-                    "OOB poller failed: %s — findings stay pending", e,
-                )
-                self._oob_status = "failed"
-                self.warnings.append(f"OOB poller failed: {e}")
-
-        # Collect concurrent stages. OOB poller and Nuclei both finish here.
-        if oob_task is not None:
-            try:
-                resolved = await oob_task
-                weak = int(getattr(
-                    self.oob_correlator, "last_weak_count", 0,
-                ) or 0)
-                if resolved:
-                    logger.info(
-                        "OOB: %d finding(s) confirmed via callback", resolved,
-                    )
-                if weak:
-                    logger.info(
-                        "OOB: %d finding(s) produced a DNS lookup only and "
-                        "are not reported as confirmed", weak,
-                    )
-                self._oob_status = "ok"
-                self.progress.finish(
-                    f"{resolved} confirmed"
-                    + (f", {weak} dns-only" if weak else "")
-                )
-            except Exception as e:
-                logger.exception("OOB poller failed: %s", e)
-                self._oob_status = "failed"
-                self.warnings.append(f"OOB poller failed: {e}")
-
         return findings
 
     async def _run_xhr_scan(
@@ -1826,7 +1490,6 @@ class DastScanner:
         try:
             walker = XHRWalker(
                 unique, self.config, confirmer,
-                oob_correlator=self.oob_correlator,
             )
             findings = await walker.run(bm.context)
         finally:
@@ -1885,7 +1548,6 @@ class DastScanner:
             try:
                 walker = OpenAPIWalker(
                     spec, self.config, confirmer,
-                    oob_correlator=self.oob_correlator,
                 )
                 api_findings = await walker.run(bm.context)
                 findings.extend(api_findings)
@@ -1940,7 +1602,6 @@ class DastScanner:
             try:
                 walker = GraphQLWalker(
                     gql_endpoint, self.config, confirmer,
-                    oob_correlator=self.oob_correlator,
                 )
                 gql_findings = await walker.run(bm.context)
                 findings.extend(gql_findings)
@@ -2049,24 +1710,6 @@ class DastScanner:
                         and f.poc_screenshot
                     ):
                         existing.poc_screenshot = f.poc_screenshot
-
-                if f.oob_correlation_id:
-                    if existing.oob_correlation_id:
-                        existing.oob_correlation_id = (
-                            f"{existing.oob_correlation_id}|"
-                            f"{f.oob_correlation_id}"
-                        )
-                    else:
-                        existing.oob_correlation_id = (
-                            f.oob_correlation_id
-                        )
-                    if existing.oob_poll_status not in (
-                        "confirmed", "no_callback",
-                    ):
-                        existing.oob_poll_status = "pending"
-                for interaction in f.oob_interactions:
-                    if interaction not in existing.oob_interactions:
-                        existing.oob_interactions.append(interaction)
 
                 for rid in (f.rule_id,) + tuple(
                     f.related_rule_ids or []
@@ -2407,16 +2050,6 @@ def _display_rule_for_summary(rule_id: str) -> str:
             "prototype pollution",
         "DAST:LOG4SHELL-PROBABLE":
             "Log4Shell / JNDI injection",
-        "DAST:LOG4SHELL-CONFIRMED":
-            "Log4Shell / JNDI injection (callback confirmed)",
-        "DAST:BLIND_XXE-CONFIRMED":
-            "blind XXE (callback confirmed)",
-        "DAST:BLIND_SSRF-CONFIRMED":
-            "blind SSRF (callback confirmed)",
-        "DAST:BLIND_RCE-CONFIRMED":
-            "blind RCE (callback confirmed)",
-        "DAST:BLIND_SQLI-CONFIRMED":
-            "blind SQL injection (callback confirmed)",
         "CORS:evil-origin-credentials":                # NEW
             "CORS allows credentials from any origin",
         "SENSITIVE-DATA:stripe-live-key":              # NEW
@@ -2454,10 +2087,8 @@ def _display_rule_for_summary(rule_id: str) -> str:
     )
 
 
-# Paths that are static files or documentation. Blind probes against
-# them produce no signal — nginx does not run SQL, spawn shells, or
-# fetch callbacks for a markdown file — but they used to account for
-# ~40% of the filtered-findings appendix.
+# Paths that are static files or documentation. Kept as a shared URL
+# classifier for callers that need to skip non-dynamic resources.
 _STATIC_ASSET_EXTENSIONS = (
     ".md", ".markdown", ".txt", ".rst", ".adoc", ".pdf",
     ".css", ".js", ".mjs", ".map", ".json", ".xml", ".csv",

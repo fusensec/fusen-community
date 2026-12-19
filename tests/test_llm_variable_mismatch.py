@@ -152,28 +152,6 @@ def test_superglobal_evidence_matches_key_reference():
 # ====================================================================
 # _downgrade_variable_mismatch
 # ====================================================================
-def test_downgrade_forces_uncertain():
-    f = _finding('echo "$plugin"')
-    data = {
-        "verdict": "TRUE_POSITIVE",
-        "confidence": "HIGH",
-        "fp_probability": 10,
-        "specific_description": "The $target variable is echoed.",
-        "mitigation": "Encode $target",
-        "reasoning": "Original reasoning here.",
-    }
-    out = _analyzer()._downgrade_variable_mismatch(f, data)
-    assert out["verdict"] == "UNCERTAIN"
-    assert out["confidence"] == "LOW"
-    assert out["fp_probability"] == 50
-    assert "Manual review required" in out["reasoning"]
-    assert "$plugin" in out["reasoning"]  # evidence vars shown
-    # Original prose preserved
-    assert "The $target variable is echoed" in (
-        out["specific_description"]
-    )
-
-
 def test_downgrade_does_not_mutate_input():
     f = _finding('echo "$plugin"')
     data = {

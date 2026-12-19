@@ -33,7 +33,7 @@ def _package_version() -> str:
     """
     try:
         from importlib.metadata import version
-        return version("securityscanner")
+        return version("fusen")
     except Exception:
         return "0.1.0"
 
@@ -124,7 +124,7 @@ def build_sarif(summary: ScanSummary) -> Dict[str, Any]:
         "runs": [{
             "tool": {
                 "driver": {
-                    "name": "securityscanner",
+                    "name": "fusen",
                     # FIX: was "https://example.invalid/" — a
                     # guaranteed-broken link in the GitHub Security
                     # tab. Point at the public docs.

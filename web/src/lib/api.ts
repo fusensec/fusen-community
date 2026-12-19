@@ -9,6 +9,22 @@ export const api = axios.create({
   timeout: 30_000,
 });
 
+// A 401 on any application API call means the session expired. Force a
+// clean redirect to the login page instead of rendering empty data.
+api.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    const status = error?.response?.status;
+    const url = String(error?.config?.url || "");
+    if (status === 401 && !url.includes("/auth/")) {
+      const target = window.location.pathname + window.location.search;
+      const next = encodeURIComponent(target);
+      window.location.assign(`/login?reason=expired&next=${next}`);
+    }
+    return Promise.reject(error);
+  },
+);
+
 export function extractError(err: unknown, fallback = "Request failed"): string {
   const e = err as AxiosError<any>;
   const detail = e?.response?.data?.detail;
@@ -67,54 +83,6 @@ export type User = {
   status: string;
   created_at: string;
   last_login_at: string | null;
-};
-
-export type Trial = {
-  id: string;
-  status: string;
-  started_at: string;
-  expires_at: string;
-  converted_at: string | null;
-  sast_scans_used: number;
-  dast_scans_used: number;
-  combined_scans_used: number;
-  sca_scans_used: number;
-  secrets_scans_used: number;
-  max_sast_scans?: number;
-  max_dast_scans?: number;
-  max_combined_scans?: number;
-  max_sca_scans?: number;
-  max_secrets_scans?: number;
-  override_limits?: Record<string, unknown> | null;
-  notes?: string;
-};
-
-export type GlobalConfig = {
-  trial_duration_days: number;
-  max_sast_scans: number;
-  max_dast_scans: number;
-  max_combined_scans: number;
-  max_sca_scans: number;
-  max_secrets_scans: number;
-  allowed_scan_types: string[];
-  max_source_upload_mb: number;
-  max_dast_targets_per_scan: number;
-  max_dast_crawl_pages: number;
-  max_scan_duration_min_sast: number;
-  max_scan_duration_min_dast: number;
-  max_scan_duration_min_combined: number;
-  max_queued_scans_per_user: number;
-  worker_concurrency: number;
-  enable_llm_enrichment: boolean;
-  enable_correlation: boolean;
-  enable_pdf_reports: boolean;
-  enable_json_reports: boolean;
-  data_retention_days_after_expiry: number;
-};
-
-export type TrialStatus = Trial & {
-  days_remaining: number;
-  limits: GlobalConfig;
 };
 
 export type Finding = {
@@ -201,6 +169,8 @@ export type QueueStatus = {
   eta_seconds: number | null;
   your_position: number | null;
   worker_concurrency?: number;
+  worker_concurrency_by_queue?: Record<string, number>;
+  queue_depth_by_queue?: Record<string, number>;
   workers_alive?: number;
 };
 
@@ -218,18 +188,18 @@ export async function signup(data: {
   return r.data;
 }
 export async function login(data: { email: string; password: string }) {
-  const r = await api.post("/auth/login", data);
+  // Login can be slow when the API/DB or the network is loaded.
+  const r = await api.post("/auth/login", data, { timeout: 120_000 });
   return r.data as {
     mfa_required: boolean;
     mfa_token?: string | null;
     user?: any;
-    trial?: any;
   };
 }
 export async function logout() { await api.post("/auth/logout"); }
 export async function me() {
   const r = await api.get("/auth/me");
-  return r.data as { user: User; trial: Trial };
+  return r.data as { user: User };
 }
 export async function verifyEmail(token: string) {
   const r = await api.post("/auth/verify-email", { token }); return r.data;
@@ -245,12 +215,8 @@ export async function resetPassword(token: string, new_password: string) {
 }
 
 // ---------------------------------------------------------------------
-// Trial / queue
+// Queue
 // ---------------------------------------------------------------------
-export async function getTrial() {
-  const r = await api.get("/trial");
-  return r.data as TrialStatus;
-}
 export async function queueStatus() {
   const r = await api.get("/queue/status");
   return r.data as QueueStatus;
@@ -259,8 +225,10 @@ export async function queueStatus() {
 // ---------------------------------------------------------------------
 // Scans
 // ---------------------------------------------------------------------
-export async function listScans(limit = 50, offset = 0) {
-  const r = await api.get("/scans", { params: { limit, offset } });
+export async function listScans(limit = 50, offset = 0, orgId?: string) {
+  const r = await api.get("/scans", {
+    params: { limit, offset, org_id: orgId || undefined },
+  });
   return r.data as { items: Scan[]; total: number; limit: number; offset: number };
 }
 export async function getScan(id: string) {
@@ -271,30 +239,51 @@ export type ScanConfigPayload = Record<string, unknown>;
 
 export async function uploadScan(
   file: File, scanType: string, scanConfig?: ScanConfigPayload,
+  repoName?: string, orgId?: string,
 ) {
   const fd = new FormData();
   fd.append("file", file);
   fd.append("scan_type", scanType);
+  fd.append("repo_name", repoName || "");
+  if (orgId) fd.append("org_id", orgId);
   fd.append("scan_config", JSON.stringify(scanConfig || {}));
   const r = await api.post("/scans/upload", fd, {
     headers: { "Content-Type": "multipart/form-data" }, timeout: 300_000,
   });
   return r.data as Scan;
 }
+export async function imageScan(
+  imageRef: string, scanConfig?: ScanConfigPayload, repoName?: string,
+  orgId?: string,
+) {
+  const r = await api.post("/scans/image", {
+    image_ref: imageRef, repo_name: repoName || imageRef,
+    org_id: orgId || undefined,
+    scan_config: scanConfig || {},
+  });
+  return r.data as Scan;
+}
+
 export async function urlScan(
   url: string, scanType = "dast", scanConfig?: ScanConfigPayload,
+  repoName?: string, orgId?: string,
 ) {
   const r = await api.post("/scans/url", {
-    url, scan_type: scanType, scan_config: scanConfig || {},
+    url, scan_type: scanType, repo_name: repoName || url,
+    org_id: orgId || undefined,
+    scan_config: scanConfig || {},
   });
   return r.data as Scan;
 }
 export async function combinedScan(
   file: File, url: string, scanConfig?: ScanConfigPayload,
+  repoName?: string, orgId?: string,
 ) {
   const fd = new FormData();
   fd.append("file", file);
   fd.append("url", url);
+  fd.append("repo_name", repoName || "");
+  if (orgId) fd.append("org_id", orgId);
   fd.append("scan_config", JSON.stringify(scanConfig || {}));
   const r = await api.post("/scans/combined", fd, {
     headers: { "Content-Type": "multipart/form-data" }, timeout: 300_000,
@@ -337,22 +326,6 @@ export async function getScanFeedback(scanId: string) {
 // ---------------------------------------------------------------------
 // Admin
 // ---------------------------------------------------------------------
-export async function adminGetConfig() {
-  const r = await api.get("/admin/config");
-  return r.data as GlobalConfig;
-}
-export async function adminUpdateConfig(patch: Partial<GlobalConfig>) {
-  const r = await api.put("/admin/config", patch);
-  return r.data as GlobalConfig;
-}
-export async function adminListTrials(status?: string) {
-  const r = await api.get("/admin/trials", { params: status ? { status } : {} });
-  return r.data as { items: Array<Trial & { user: User }>; total: number; };
-}
-export async function adminPatchTrial(id: string, patch: Record<string, any>) {
-  const r = await api.patch(`/admin/trials/${id}`, patch); return r.data;
-}
-
 export type AdminScanItem = {
   id: string;
   type: string;
@@ -404,26 +377,6 @@ export async function adminListFeedback() {
   return r.data as { items: AdminFeedbackItem[] };
 }
 
-export type AdminSurveyItem = {
-  id: number;
-  rating: number | null;
-  nps: number | null;
-  reason: string;
-  comment: string;
-  would_recommend: boolean | null;
-  submitted_at: string | null;
-  created_at: string;
-  user_email: string;
-  user_company: string | null;
-};
-
-export async function adminListSurveys(onlySubmitted = false) {
-  const r = await api.get("/admin/surveys", {
-    params: onlySubmitted ? { only_submitted: true } : {},
-  });
-  return r.data as { items: AdminSurveyItem[] };
-}
-
 // ---------------------------------------------------------------------
 // Support tickets
 // ---------------------------------------------------------------------
@@ -470,6 +423,15 @@ export async function adminListSupportTickets(status?: string) {
     params: status ? { status } : {},
   });
   return r.data as { items: SupportTicketAdmin[]; total: number };
+}
+
+export async function setWorkerConcurrency(concurrency: number, queue = "scanner") {
+  const r = await api.put("/admin/worker-concurrency", { concurrency, queue });
+  return r.data as {
+    queue: string;
+    worker_concurrency: number;
+    all: Record<string, number>;
+  };
 }
 
 export async function adminPatchSupportTicket(
@@ -524,7 +486,6 @@ export async function verifyMFA(mfa_token: string, code: string) {
     mfa_required: boolean;
     mfa_token?: string | null;
     user?: any;
-    trial?: any;
   };
 }
 // ---------------------------------------------------------------------
@@ -562,4 +523,100 @@ export async function createApiKey(data: {
 
 export async function revokeApiKey(id: string) {
   await api.delete(`/auth/api-keys/${id}`);
+}
+
+// ---------------------------------------------------------------------
+// Dashboard / vulnerabilities / organisations
+// ---------------------------------------------------------------------
+export type DashboardSummary = {
+  total_scans: number;
+  total_findings: number;
+  open_findings: number;
+  risk_score: number;
+  by_severity: Record<string, number>;
+  by_status: Record<string, number>;
+  by_source: Record<string, number>;
+  organizations: Array<{
+    org_id: string; name: string; slug: string;
+    risk_score: number; open_findings: number; total_findings: number;
+  }>;
+  recent_scans: Array<{
+    id: string; type: string; status: string;
+    repo_name: string | null; created_at: string | null;
+  }>;
+};
+
+export type FindingItem = {
+  id: string;
+  scan_id: string;
+  repo_name: string | null;
+  org_id: string | null;
+  scan_type: string;
+  rule_id: string;
+  source: string;
+  severity: string;
+  status: string;
+  file_path: string | null;
+  url: string | null;
+  description: string;
+  mitigation: string;
+  cwe: string[];
+  created_at: string | null;
+  resolution_note: string;
+};
+
+export type RepositoryStat = {
+  name: string;
+  scan_count: number;
+  last_scan_at: string | null;
+  open_findings: number;
+  risk_score: number;
+};
+
+export type OrgItem = {
+  id: string; name: string; slug: string; is_active: boolean;
+};
+
+export async function dashboardSummary(orgId?: string): Promise<DashboardSummary> {
+  const r = await api.get("/dashboard/summary", {
+    params: { org_id: orgId || undefined },
+  });
+  return r.data;
+}
+
+export async function listFindings(params: {
+  severity?: string; status?: string; source?: string;
+  repo?: string; org_id?: string; search?: string;
+  limit?: number; offset?: number;
+} = {}): Promise<{ items: FindingItem[]; total: number }> {
+  const r = await api.get("/dashboard/findings", { params });
+  return r.data;
+}
+
+export async function setFindingStatus(
+  id: string, status: "OPEN" | "RESOLVED" | "FALSE_POSITIVE", note = "",
+) {
+  const r = await api.patch(`/dashboard/findings/${id}/status`, { status, note });
+  return r.data as { id: string; status: string };
+}
+
+export async function listRepositories(orgId?: string): Promise<RepositoryStat[]> {
+  const r = await api.get("/dashboard/repositories", {
+    params: { org_id: orgId || undefined },
+  });
+  return r.data;
+}
+
+export async function listOrganizations(): Promise<OrgItem[]> {
+  const r = await api.get("/dashboard/organizations");
+  return r.data;
+}
+
+export async function deleteOrganization(id: string): Promise<void> {
+  await api.delete(`/dashboard/organizations/${id}`);
+}
+
+export async function createOrganization(name: string, slug: string) {
+  const r = await api.post("/dashboard/organizations", { name, slug });
+  return r.data as OrgItem;
 }

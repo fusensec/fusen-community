@@ -9,28 +9,12 @@ domain. The victim clicks it, the attacker's server logs the token,
 and the attacker completes the reset before the victim notices.
 
 The response to the "forgot password" request almost never contains
-the poisoned link itself (it went out over email), so this is
-fundamentally a blind attack. Two confirmation paths:
-
-  * **OOB (preferred).** The Host header is set to
-    ``<correlation-id>.<oob-domain>``. If the target's mail-sending
-    code actually builds a URL from the Host header and that URL is
-    rendered anywhere downstream the scanner can observe (a
-    tracking pixel, a redirect, or — if the collaborator also sees
-    inbound SMTP/HTTP from the app server itself resolving/
-    connecting to that host while building the email) a callback
-    confirms it. Pending until the OOB poller runs, same pattern as
-    the other blind checks in this package.
-
-  * **In-band fallback (OOB disabled).** Weaker, but free: some
-    frameworks immediately 30x redirect using the same
-    Host-derived base URL they would have put in the email (a
-    "password reset requested, redirecting to confirmation page"
-    pattern), or echo it in a non-email part of the response (a
-    "we sent a link to {computed_url}" confirmation banner). If the
-    forged host shows up in the ``Location`` header or response
-    body of the *immediate* response, that is direct evidence the
-    same poisoned base URL was available to build the email with.
+the poisoned link itself (it went out over email), so this is a blind
+attack. The in-band signal checks whether the forged Host is reflected
+in the immediate response (``Location`` header or body). Some
+frameworks build the email URL from the same Host-derived base URL
+they use for a redirect or confirmation banner, so reflection is
+direct evidence that a poisoned URL was available to build the email.
 
 Discovery
 ---------
@@ -109,17 +93,9 @@ class PasswordResetPoisoningCheck(BaseCheck):
 
     name = "password-reset-poisoning"
 
-    def __init__(self, config, oob_correlator=None):
+    def __init__(self, config):
         super().__init__(config)
-        self.oob_correlator = oob_correlator
         self._tested_hosts: set = set()
-
-    def _oob_enabled(self) -> bool:
-        return bool(
-            getattr(self.config, "oob", None)
-            and self.config.oob.enabled
-            and self.oob_correlator is not None
-        )
 
     async def run(
         self, page: Page, context: BrowserContext,
@@ -152,6 +128,7 @@ class PasswordResetPoisoningCheck(BaseCheck):
             seen_paths.add(path)
 
             probe_url = base + path
+
             try:
                 resp = await context.request.get(
                     probe_url, timeout=6000, max_redirects=1,
@@ -181,41 +158,18 @@ class PasswordResetPoisoningCheck(BaseCheck):
     ) -> Optional[Finding]:
         """Probe ``endpoint`` with a forged Host header.
 
-        Reflection in the *immediate* response is the primary
-        signal and is checked whether or not OOB is enabled: the
-        server building this response read the Host header and put
-        it somewhere observable right now, with no third party
-        involved. That is real, synchronous evidence that the same
-        value is available when the reset email is built.
-
-        The OOB registration below it is a secondary, low-confidence
-        signal only — unlike blind XXE/SSRF/RCE/SQLi, nothing in
-        this pipeline plays the role of "victim clicking the email
-        link", so a callback on this correlation ID would require
-        the app's own mail-sending code to make an outbound
-        connection while *building* the link (rare, but some
-        frameworks do an eager link-preview fetch). It should not
-        be read as "this class is OOB-confirmed" the way the
-        synchronous classes are.
+        Reflection in the immediate response is the signal: the
+        server read the Host header and put it somewhere observable
+        with no third party involved. That is synchronous evidence
+        that the same value is available when the reset email is built.
         """
         vt = get_vuln_type("password_reset_poisoning")
-        scan_id = getattr(self.config, "_scan_id", "") or "unknown"
-
         body_fields = {
             field: "fusen-scan-probe@example.com"
             for field in _RESET_EMAIL_FIELDS
         }
 
-        if self._oob_enabled():
-            correlation_id = (
-                self.oob_correlator.client.generate_correlation_id()
-            )
-            poisoned_host = self.oob_correlator.client.oob_host(
-                correlation_id,
-            )
-        else:
-            correlation_id = None
-            poisoned_host = _EVIL_HOST
+        poisoned_host = _EVIL_HOST
 
         try:
             resp = await context.request.post(
@@ -238,9 +192,7 @@ class PasswordResetPoisoningCheck(BaseCheck):
             return None
 
         # Primary signal: the forged host reflected anywhere in the
-        # immediate response. Works the same way regardless of
-        # whether OOB is enabled — ``poisoned_host`` is whichever
-        # value was actually sent above.
+        # immediate response.
         needle = poisoned_host.lower()
         evidence_hit = None
         if needle in location.lower():
@@ -281,59 +233,3 @@ class PasswordResetPoisoningCheck(BaseCheck):
                 affected_urls=[endpoint],
                 payload=poisoned_host,
             )
-
-        # No reflection. Without OOB there is nothing further to
-        # try. With OOB, register a low-confidence pending finding
-        # — see the docstring above for why this rarely resolves.
-        if not self._oob_enabled():
-            return None
-
-        finding = Finding(
-            source=FindingSource.DAST.value,
-            rule_id="DAST:PASSWORD_RESET_POISONING-CONFIRMED",
-            category=vt.label,
-            url=endpoint,
-            field_name="Host",
-            severity=vt.default_severity,
-            confidence="LOW",
-            confidence_score=0,
-            cwe=[vt.cwe], owasp=[vt.owasp],
-            description=(
-                f"Submitted a password-reset request to {endpoint} "
-                f"with Host: {poisoned_host}. No reflection in the "
-                f"immediate response; awaiting an out-of-band "
-                f"callback (unlikely — see exploitation_steps)."
-            ),
-            evidence=(
-                f"POST {endpoint}\nHost: {poisoned_host}\n"
-                f"Response: {resp.status if 'resp' in locals() else ''}"
-            ),
-            evidence_type=EvidenceType.OOB.value,
-            mitigation=vt.default_mitigation,
-            verdict="UNCERTAIN",
-            affected_urls=[endpoint],
-            payload=poisoned_host,
-            exploitation_steps=[
-                f"Submit the 'forgot password' form at {endpoint} "
-                f"with Host: {poisoned_host}.",
-                "If the server builds the reset link from the Host "
-                "header, it will embed this host in the email sent "
-                "to the victim.",
-                "A callback here requires the app's own "
-                "link-building or mail-sending code to resolve or "
-                "connect to the forged host while constructing the "
-                "email — not a victim clicking the link, which this "
-                "scanner cannot observe. Treat a lack of callback "
-                "as inconclusive, not as a clean result; confirm "
-                "manually by checking the actual email content.",
-            ],
-        )
-        # Pass the ID that was actually embedded in the forged Host header,
-        # otherwise the correlator generates a different one and a callback
-        # for the sent payload can never resolve this finding.
-        self.oob_correlator.register_injection(
-            finding, scan_id,
-            vuln_class="password_reset_poisoning",
-            correlation_id=correlation_id,
-        )
-        return finding

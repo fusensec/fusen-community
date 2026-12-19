@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from pydantic import BaseModel, EmailStr, Field
 
-from cloud.schemas.trial import TrialOut
 from cloud.schemas.user import UserOut
 
 
@@ -17,7 +16,6 @@ class SignupIn(BaseModel):
 
 class SignupOut(BaseModel):
     user: UserOut
-    trial: TrialOut
 
 
 class LoginIn(BaseModel):
@@ -29,12 +27,10 @@ class LoginOut(BaseModel):
     mfa_required: bool = False
     mfa_token: str | None = None
     user: UserOut | None = None
-    trial: TrialOut | None = None
 
 
 class MeOut(BaseModel):
     user: UserOut
-    trial: TrialOut
 
 
 class VerifyEmailIn(BaseModel):

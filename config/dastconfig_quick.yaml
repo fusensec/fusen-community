@@ -92,11 +92,6 @@ payloads:
   inter_request_delay_ms: 200
   field_budget_ms: 10000
 
-  # Vendored payload layer (Phase 6). The YAML parser reads a single
-  # ``payloads:`` block, so these keys must stay here rather than in a
-  # second block later in the file.
-  enable_vendored: false
-  vendored_max_per_attack: 200
 
 timing:
   timing_min_absolute_ms: 4000
@@ -200,62 +195,7 @@ waf_evasion:
   # UTF-8, double URL encoding, mXSS, modern event handlers).
   enable_xss_waf_payloads: true
 
-# ====================================================================
-# OOB collaborator (out-of-band testing)
-# ====================================================================
-# Disabled by default. When enabled, the scanner can confirm blind
-# vulnerabilities (blind XXE, blind SSRF, blind RCE, blind SQLi,
-# Log4Shell) by observing an out-of-band callback from the target
-# to a collaborator server.
-#
-# Prerequisites:
-#   1. A running collaborator server (interactsh-server, Burp
-#      Collaborator, or a compatible server).
-#   2. A domain or subdomain delegated to the collaborator's NS
-#      records. E.g. oob.example.com -> the collaborator's public
-#      IP on UDP/TCP 53.
-#   3. The collaborator's interaction ports (53/tcp, 53/udp, 80,
-#      443, optionally 25/587/389) reachable from the target.
-#
-# When enabled: false, the scanner never imports dast.oob and
-# never makes outbound calls to a collaborator. In-band testing is
-# unchanged.
-# ====================================================================
-oob:
+# Optional API fuzzing (disabled by default)
+fuzz:
   enabled: false
-  server_url: "https://oob.example.com"
-  auth_token: "${env:OOB_AUTH_TOKEN}"
-  oob_domain: "oob.example.com"
-  poll_interval_seconds: 10
-  poll_timeout_seconds: 400
-  store_path: "./.dast_oob_cache"
-  classes:
-    - log4shell
-    - blind_xxe
-    - blind_ssrf
-    - blind_rce
-    - blind_sqli
-
-# ====================================================================
-# Exploit confirmation (Nuclei)
-# ====================================================================
-# Uses Nuclei templates to confirm known CVEs against the detected
-# tech stack. Air-gap-safe: templates are baked into the worker
-# image at build time. Disable this block entirely if you do not
-# want the scanner to run exploit templates against targets.
-exploit_db:
-  enabled: false
-  rate_limit: 50
-  timeout_seconds: 300
-  severities: "critical,high,medium"
-  waf_rate_cap: 50
-  dast_fallback: true
-  include_headless: false
-  include_info_for_cloud: true
-  # Self-hosted Interactsh-compatible server for Nuclei OAST.
-  # Leave empty to use Nuclei public oast.* servers. To inject via
-  # env, set: interactsh_server: "${env:NUCLEI_INTERACTSH_SERVER}"
-  # (only when that variable is guaranteed to be set).
-  interactsh_server: ""
-  interactsh_token: "${env:NUCLEI_INTERACTSH_TOKEN}"
-
+  max_requests: 200

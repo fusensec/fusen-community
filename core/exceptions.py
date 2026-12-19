@@ -44,6 +44,6 @@ class TargetUnreachable(ScannerError):
     Raised by ``DastScanner.scan`` after all reachability attempts
     fail. The cloud worker catches this specifically: it marks the
     scan FAILED, shows the reason to the user, and restores the
-    trial quota counter so an unreachable URL does not consume a
+    scan counter so an unreachable URL is not recorded as completed
     paid scan slot.
     """

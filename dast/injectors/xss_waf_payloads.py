@@ -84,7 +84,7 @@ _CANONICAL_WAF = {
 def normalize_waf_name(name) -> str:
     if not name:
         return ""
-    # Match waf_tamper.normalize_waf_name: the vendored index can emit
+    # Match waf_tamper.normalize_waf_name: per-WAF payload buckets can emit
     # spaced names ("Cloudflare WAF") while this table is hyphenated.
     key = str(name).strip().lower().replace(" ", "-").replace("_", "-")
     key = key.strip("-")

@@ -1,6 +1,6 @@
 """Redis-backed rate limiting.
 
-Simple fixed-window counters. Enough for trial-phase abuse
+Simple fixed-window counters. Enough for basic abuse
 protection; not intended for high-traffic production use.
 """
 from __future__ import annotations
@@ -27,7 +27,7 @@ async def _check_window(
     except Exception as e:
         logger.error("Rate limit check failed: %s", e)
         # Fail open — a broken Redis should not lock out legitimate
-        # users. Real abuse protection is the daily scan quota.
+        # users.
         return True, 0
 
 

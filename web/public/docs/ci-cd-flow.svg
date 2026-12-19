@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="300" viewBox="0 0 900 300">
+  <rect width="900" height="300" fill="#020617"/>
+  <text x="30" y="40" fill="#e2e8f0" font-family="sans-serif" font-size="18" font-weight="bold">CI/CD integration flow</text>
+  <g font-family="sans-serif" font-size="13" fill="#e2e8f0">
+    <rect x="40" y="90" width="150" height="60" rx="8" fill="#0ea5e9"/><text x="58" y="126">Developer / CI</text>
+    <rect x="250" y="90" width="170" height="60" rx="8" fill="#334155"/><text x="268" y="126">API key (Bearer)</text>
+    <rect x="480" y="90" width="170" height="60" rx="8" fill="#0369a1"/><text x="498" y="126">Fusen REST API</text>
+    <rect x="710" y="90" width="150" height="60" rx="8" fill="#0f172a" stroke="#38bdf8"/><text x="728" y="126">Worker + DB</text>
+    <g stroke="#38bdf8" stroke-width="2">
+      <line x1="190" y1="120" x2="250" y2="120"/>
+      <line x1="420" y1="120" x2="480" y2="120"/>
+      <line x1="650" y1="120" x2="710" y2="120"/>
+    </g>
+    <text x="40" y="210" fill="#94a3b8">CLI: fusen sast ./src --server URL --api-key KEY --repo-name my-api</text>
+    <text x="40" y="240" fill="#94a3b8">Pipeline: POST /scans/upload → poll /scans/{id} → download SARIF → gate on exit code</text>
+  </g>
+</svg>

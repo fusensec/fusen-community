@@ -11,7 +11,7 @@ the browser state. Screenshots are skipped.
 
 CHANGED — WAF-aware payloads
 ----------------------------
-The vendored payload index ships WAF-specific deserialization
+WAF-specific deserialization payloads
 variants. They were unreachable before because the payload build
 did not pass ``waf_name``. The one-line fix is below.
 """
@@ -81,7 +81,7 @@ class DeserializationCheck(BaseCheck):
         if not candidates:
             return out
 
-        # CHANGED — pass waf_name so vendored WAF-specific
+        # CHANGED — pass waf_name so WAF-specific
         # deserialization payloads are included.
         payloads = build_payload_set(
             "deserialization",

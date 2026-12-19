@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="420" viewBox="0 0 900 420">
+  <rect width="900" height="420" fill="#020617"/>
+  <rect x="0" y="0" width="900" height="52" fill="#0f172a"/>
+  <text x="24" y="33" fill="#38bdf8" font-family="sans-serif" font-size="18" font-weight="bold">Fusen · Vulnerabilities</text>
+  <g font-family="sans-serif" font-size="12" fill="#94a3b8">
+    <rect x="24" y="70" width="180" height="34" rx="6" fill="#0f172a" stroke="#1e293b"/><text x="38" y="92">All severities ▾</text>
+    <rect x="216" y="70" width="180" height="34" rx="6" fill="#0f172a" stroke="#1e293b"/><text x="230" y="92">All statuses ▾</text>
+    <rect x="408" y="70" width="180" height="34" rx="6" fill="#0f172a" stroke="#1e293b"/><text x="422" y="92">Source filter</text>
+    <rect x="600" y="70" width="252" height="34" rx="6" fill="#0f172a" stroke="#1e293b"/><text x="614" y="92">Search rule / text</text>
+    <rect x="24" y="120" width="828" height="250" rx="8" fill="#0f172a" stroke="#1e293b"/>
+    <text x="40" y="148" fill="#e2e8f0" font-size="13">SEV</text><text x="120" y="148">RULE</text><text x="360" y="148">REPO</text><text x="600" y="148">STATUS</text><text x="760" y="148">ACTION</text>
+    <line x1="32" y1="158" x2="844" y2="158" stroke="#1e293b"/>
+    <text x="40" y="184" fill="#f87171">CRITICAL</text><text x="120" y="184">SCA:CVE-2024-1234</text><text x="360" y="184">my-api</text><text x="600" y="184">OPEN</text><text x="760" y="184" fill="#34d399">Resolve</text>
+    <text x="40" y="220" fill="#fb923c">HIGH</text><text x="120" y="220">DAST:XSS-REFLECTED</text><text x="360" y="220">staging.example.com</text><text x="600" y="220">ACCEPTED</text><text x="760" y="220" fill="#38bdf8">Reopen</text>
+    <text x="40" y="256" fill="#fbbf24">MEDIUM</text><text x="120" y="256">SECRET:AWS-KEY</text><text x="360" y="256">infra-repo</text><text x="600" y="256">RESOLVED</text><text x="760" y="256" fill="#94a3b8">View scan</text>
+    <text x="40" y="330" fill="#94a3b8">Page 1 of 3 — filter by severity/status/source/repo, resolve or accept with notes.</text>
+  </g>
+</svg>

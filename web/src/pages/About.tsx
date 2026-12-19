@@ -37,7 +37,7 @@ export default function About() {
             {
               Icon: IconCloud,
               title: "Your choice of deployment",
-              body: "Use the hosted trial for a quick evaluation, or run the same Docker Compose stack in your own environment. Your scan targets and results stay under your control.",
+              body: "Run the Community edition with Docker Compose in your own environment. Your scan targets and results stay under your control.",
             },
           ].map((s) => (
             <div key={s.title} className="flex gap-5">
@@ -67,7 +67,7 @@ export default function About() {
               to="/signup"
               className="inline-flex items-center justify-center px-5 py-2.5 rounded-lg bg-gradient-to-b from-sky-400 to-sky-600 text-white font-medium hover:from-sky-300 hover:to-sky-500 transition-all"
             >
-              Start free trial
+              Get started
             </Link>
             <a
               href="mailto:hello@fusensec.dev"

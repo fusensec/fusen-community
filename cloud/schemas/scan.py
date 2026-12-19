@@ -84,6 +84,8 @@ class ScanUrlIn(BaseModel):
     url: str = Field(min_length=8, max_length=2048)
     scan_type: str = Field(default="dast")
     scan_config: dict = Field(default_factory=dict)
+    repo_name: str = Field(default="", max_length=512)
+    org_id: Optional[UUID] = None
 
 
 class QueueStatusOut(BaseModel):
@@ -92,6 +94,8 @@ class QueueStatusOut(BaseModel):
     eta_seconds: Optional[int]
     your_position: Optional[int] = None
     worker_concurrency: int = 1
+    worker_concurrency_by_queue: Optional[dict[str, int]] = None
+    queue_depth_by_queue: Optional[dict[str, int]] = None
     workers_alive: int = 0
 
 

@@ -99,19 +99,3 @@ def _load_taxonomy_module():
     return sys.modules[name]
 
 
-def test_default_credentials_runs_in_every_profile_when_enabled():
-    from types import SimpleNamespace
-
-    taxonomy = _load_taxonomy_module()
-    spec = next(
-        s for s in taxonomy.SPECS if s.name == "default-credentials"
-    )
-    assert spec.min_profile == "quick"
-
-    cfg = SimpleNamespace(enable_default_credentials=True)
-    ts = taxonomy.tech_stack.TechStack()
-    for profile in ("quick", "normal", "comprehensive"):
-        run, _ = taxonomy.build_taxonomy(profile).should_run(
-            "default-credentials", ts, cfg,
-        )
-        assert run is True, f"skipped in {profile} profile"

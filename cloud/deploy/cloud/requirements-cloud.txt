@@ -15,7 +15,10 @@ passlib[bcrypt]>=1.7
 bcrypt>=4.0,<5
 pyjwt>=2.8
 boto3>=1.34
-playwright==1.48.0
+# Minimum Playwright version with modern Linux support. The
+# worker image installs browsers from the resolved pip version at build
+# time, so no base-image/browser revision coupling is required.
+playwright>=1.61.0
 pyotp>=2.9
 segno>=1.6
 cryptography>=41.0
@@ -28,3 +31,5 @@ sqlmap-tamper-framework>=2.1.0
 # Extra SAST tools (installed via the worker image; declared here
 # for pip-installable ones)
 bandit>=1.7
+# Infrastructure-as-code scanning
+checkov>=3.2

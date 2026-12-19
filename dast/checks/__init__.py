@@ -23,14 +23,6 @@ CORS misconfigurations. ``ResponseDataCheck`` scans response
 bodies for leaked credentials. Both are page-scoped, always-on,
 and cheap.
 
-Blind (OOB-confirmed) checks
-----------------------------
-``blind_xxe_checks``, ``blind_ssrf_checks``, ``blind_rce_checks``,
-and ``blind_sqli_checks`` are only dispatched when
-``config.oob.enabled`` is True. Each generates a correlation ID
-per injection, registers it with the ``OOBCorrelator``, and emits
-a ``pending`` finding. The poller that runs after the pipeline
-confirms or downgrades it.
 """
 from .base_check import BaseCheck
 from .header_checks import HeaderCheck
@@ -73,12 +65,6 @@ from .websocket_checks import WebSocketCheck
 from .idor_checks import IdorCheck
 from .api_version_checks import ApiVersionDowngradeCheck
 
-# Blind (OOB-confirmed) checks
-from .blind_xxe_checks import BlindXxeCheck
-from .blind_ssrf_checks import BlindSsrfCheck
-from .blind_rce_checks import BlindRceCheck
-from .blind_sqli_checks import BlindSqliCheck
-
 # Full DVWA menu + high-value gap checks
 from .rate_limit_checks import RateLimitCheck
 from .captcha_checks import CaptchaCheck
@@ -112,9 +98,6 @@ __all__ = [
     "RequestSmugglingCheck", "CachePoisoningCheck", "FileUploadCheck",
     "JwtAlgConfusionCheck", "OAuthMisconfigCheck", "WebSocketCheck",
     "IdorCheck", "ApiVersionDowngradeCheck",
-    # Blind (OOB-confirmed)
-    "BlindXxeCheck", "BlindSsrfCheck", "BlindRceCheck",
-    "BlindSqliCheck",
     # Full menu + gaps
     "RateLimitCheck", "CaptchaCheck", "WeakSessionCheck",
     "SessionFixationCheck", "DomXssCheck", "StoredXssCheck",

@@ -24,21 +24,8 @@ export default function Terms() {
             <p>
               Fusen ("we", "us") provides a self-hosted and cloud
               application security platform. These Terms of Service
-              govern your use of the Fusen trial, cloud, and
-              self-hosted products.
-            </p>
-          </section>
-
-          <section>
-            <h2 className="text-xl font-semibold text-white mb-3">
-              2. Trial accounts
-            </h2>
-            <p>
-              Trial accounts are provided free of charge for evaluation
-              purposes. Trial quotas are documented in your account
-              dashboard and may be adjusted by us at any time. Data
-              from expired trials is retained for the period specified
-              in our Privacy Policy and then deleted.
+              govern your use of the Fusen self-hosted Community
+              edition.
             </p>
           </section>
 
@@ -58,7 +45,7 @@ export default function Terms() {
             <ul className="list-disc pl-6 space-y-1">
               <li>Scanning government, banking, or critical infrastructure systems</li>
               <li>Uploading malware, weaponised exploits, or content you don't own</li>
-              <li>Attempting to bypass rate limits, quotas, or blocklists</li>
+              <li>Attempting to bypass rate limits or blocklists</li>
               <li>Reselling access without a commercial agreement</li>
               <li>Using the platform to harass, defame, or harm others</li>
             </ul>

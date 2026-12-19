@@ -8,26 +8,10 @@ Mirrors the SAST SARIF exporter but adapts the location model:
     ``properties``.
   * Proof-of-concept screenshots are recorded as SARIF attachments
     so a CI consumer can display the evidence inline.
-  * Evidence type (visual, timing, static, oob) is preserved in
+  * Evidence type (visual, timing, static) is preserved in
     ``properties.evidence_type`` so a reader can distinguish a
     confirmed exploit from a heuristic timing match.
 
-OOB evidence
-------------
-Confirmed OOB findings carry ``oob_interactions``. The SARIF
-result for such a finding includes:
-
-  * ``properties.oob_poll_status`` — ``"confirmed"``,
-    ``"no_callback"``, or ``"pending"``.
-  * ``properties.oob_interactions`` — the array of interaction
-    records (protocol, remote_address, timestamp, raw summary).
-
-A CI consumer can filter on ``oob_poll_status == "confirmed"`` to
-gate on definitive callback evidence, or on
-``oob_poll_status == "pending"`` to warn without failing.
-
-With OOB off, no finding carries OOB state; the exporter produces
-byte-identical output to the pre-OOB version.
 """
 from __future__ import annotations
 
@@ -174,28 +158,6 @@ def _result(f: Finding, rule_index: int) -> Dict[str, Any]:
     if getattr(f, "poc_screenshot", None):
         result["properties"]["has_poc_screenshot"] = True
 
-    # --- OOB evidence --------------------------------------------
-    # Emitted only when the finding carries OOB state. With OOB
-    # off, the whole branch is skipped and the finding produces
-    # byte-identical output to the pre-OOB exporter.
-    oob_status = getattr(f, "oob_poll_status", "") or ""
-    oob_interactions = getattr(f, "oob_interactions", None) or []
-    if oob_status or oob_interactions:
-        result["properties"]["oob_poll_status"] = oob_status
-        if oob_interactions:
-            result["properties"]["oob_interactions"] = [
-                {
-                    "unique_id": str(i.get("unique_id") or ""),
-                    "protocol": str(i.get("protocol") or ""),
-                    "remote_address": str(
-                        i.get("remote_address") or "",
-                    ),
-                    "timestamp": str(i.get("timestamp") or ""),
-                    "raw": str(i.get("raw") or "")[:200],
-                }
-                for i in oob_interactions
-            ]
-
     return result
 
 
@@ -220,7 +182,7 @@ def build_sarif(summary: ScanSummary) -> Dict[str, Any]:
     run: Dict[str, Any] = {
         "tool": {
             "driver": {
-                "name": "securityscanner",
+                "name": "fusen",
                 # Points at the public DAST docs page. Without this,
                 # GitHub Advanced Security renders a broken "docs"
                 # link on every DAST rule.
@@ -250,9 +212,6 @@ def build_sarif(summary: ScanSummary) -> Dict[str, Any]:
             "filtered_findings": int(
                 getattr(summary, "filtered_findings_count", 0) or 0
             ),
-            "oob_poller_status": str(getattr(
-                summary, "oob_poller_status", "",
-            ) or ""),
         },
     }
 
@@ -267,24 +226,9 @@ def build_sarif(summary: ScanSummary) -> Dict[str, Any]:
             "message": {
                 "text": (
                     f"{filtered_count} finding(s) were filtered before "
-                    f"publication (unconfirmed out-of-band probes, LLM "
-                    f"false positives, or duplicates). The JSON export "
+                    f"publication (LLM false positives or duplicates). "
+                    f"The JSON export "
                     f"lists them under filtered_findings."
-                ),
-            },
-        })
-
-    oob_state = str(
-        getattr(summary, "oob_poller_status", "") or ""
-    ).lower()
-    if oob_state in ("unavailable", "failed"):
-        notifications.append({
-            "level": "warning",
-            "message": {
-                "text": (
-                    f"OOB collaborator {oob_state}: blind and "
-                    f"out-of-band probes were not confirmed. Absence of "
-                    f"blind findings does not mean the target is safe."
                 ),
             },
         })

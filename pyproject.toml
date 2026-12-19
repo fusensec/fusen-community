@@ -2,24 +2,19 @@
 requires = ["setuptools>=68", "wheel"]
 build-backend = "setuptools.build_meta"
 
-
 [project]
 name = "fusen-community"
 version = "0.1.0"
-description = "Fusen Community — open-source SAST + DAST scanner"
+description = "Fusen Community — open-source SAST + DAST + SCA + secrets scanner"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "AGPL-3.0-or-later"
-authors = [
-    { name = "SAST+DAST Automation" },
-]
-keywords = [
-    "security", "sast", "dast", "semgrep", "trivy",
-    "playwright", "devsecops",
-]
+authors = [{ name = "Fusen contributors", email = "hello@fusensec.dev" }]
+keywords = ["security", "sast", "dast", "sca", "semgrep", "trivy", "devsecops"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
+    "License :: OSI Approved :: GNU Affero General Public License v3 or later (AGPLv3+)",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
@@ -27,9 +22,8 @@ classifiers = [
     "Programming Language :: Python :: 3.13",
     "Topic :: Security",
 ]
-
 dependencies = [
-    "playwright>=1.40",
+    "playwright>=1.61.0",
     "ollama>=0.3",
     "reportlab>=4.0",
     "pillow>=10.0",
@@ -43,26 +37,28 @@ dependencies = [
     "tree-sitter-php>=0.22",
     "sqlalchemy[asyncio]>=2.0",
     "pydantic-settings>=2.0.0",
+]
+
+[project.optional-dependencies]
+enhancements = [
     "wappalyzer-python3>=0.0.11",
     "sqlmap-tamper-framework>=2.1.0",
     "bandit>=1.7",
+    "checkov>=3.2",
 ]
+dev = ["pytest>=7.4", "pytest-asyncio>=0.23", "build", "twine"]
 
-
-[project.optional-dependencies]
-dev = [
-    "pytest>=7.4",
-    "pytest-asyncio>=0.23",
-]
-
+[project.urls]
+Homepage = "https://fusensec.dev"
+Repository = "https://github.com/fusensec/fusen-community"
+Issues = "https://github.com/fusensec/fusen-community/issues"
+Demo = "https://demo.fusensec.dev"
 
 [project.scripts]
 fusen = "main:main"
-securityscanner = "main:main"
-
 
 [tool.setuptools]
-py-modules = ["main"]
+py-modules = ["main", "edition"]
 include-package-data = true
 
 [tool.setuptools.package-data]
@@ -72,23 +68,10 @@ dast = ["auth/*.yaml", "auth/*.yml"]
 "dast.auth" = ["*.yaml", "*.yml"]
 "dast.data" = ["*.yaml", "*.json"]
 
-
 [tool.setuptools.packages.find]
 where = ["."]
-include = [
-    "core*",
-    "shared*",
-    "config*",
-    "sast*",
-    "dast*",
-    "correlation*",
-]
-exclude = [
-    "tests*",
-    "reports*",
-    ".sast_cache*",
-]
-
+include = ["core*", "shared*", "config*", "sast*", "dast*", "correlation*"]
+exclude = ["tests*", "reports*", ".sast_cache*"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
@@ -96,11 +79,5 @@ asyncio_default_fixture_loop_scope = "function"
 asyncio_default_test_loop_scope = "function"
 testpaths = ["tests"]
 pythonpath = ["."]
-addopts = [
-    "-ra",
-    "--strict-markers",
-    "--strict-config",
-]
-filterwarnings = [
-    "ignore::DeprecationWarning:playwright.*",
-]
+addopts = ["-ra", "--strict-markers", "--strict-config"]
+filterwarnings = ["ignore::DeprecationWarning:playwright.*"]

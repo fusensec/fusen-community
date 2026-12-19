@@ -51,6 +51,7 @@ logger = logging.getLogger(__name__)
 # ====================================================================
 _AUTH_TYPES = {
     "form",     # multi-step form login (covers MFA, SSO scripts)
+    "recorded", # recorded steps are the login itself (extension/CLI)
     "cookie",   # pre-obtained session cookie injection
     "bearer",   # Authorization: Bearer <token>
     "basic",    # Authorization: Basic <base64>
@@ -173,6 +174,7 @@ class AuthConfig:
     # basic
     basic_username: str = ""
     basic_password: str = ""
+    recorded_password: str = ""  # substituted for ${env:FUSEN_PASS} in recorded steps
 
     # header
     headers: Dict[str, str] = field(default_factory=dict)
@@ -227,6 +229,21 @@ def _parse_login(raw: Any) -> Optional[LoginConfig]:
     if not url:
         raise ConfigError("auth.login.url is required.")
     success_raw = raw.get("success", {}) or {}
+    steps = parse_steps(raw.get("steps", []) or [])
+    success_url = str(success_raw.get("url_contains", "")).strip()
+    success_selector = str(success_raw.get("selector", "")).strip()
+    if not success_url and not success_selector:
+        # Extension recordings end with an expect_url step: use it.
+        for step in steps:
+            if step.type == "expect_url" and step.url:
+                success_url = step.url
+    if not success_url and not success_selector:
+        raise ConfigError(
+            "auth.login.success is required for form/recorded auth: "
+            "set success.url_contains (e.g. /dashboard) or "
+            "success.selector so a failed login is never reported "
+            "as authenticated."
+        )
     return LoginConfig(
         url=url,
         method=str(raw.get("method", "POST")).upper(),
@@ -234,13 +251,59 @@ def _parse_login(raw: Any) -> Optional[LoginConfig]:
         csrf_selector=str(raw.get("csrf_selector", "")).strip(),
         csrf_field=str(raw.get("csrf_field", "")).strip(),
         submit_selector=str(raw.get("submit_selector", "")).strip(),
-        success_url_contains=str(
-            success_raw.get("url_contains", "")
-        ).strip(),
-        success_selector=str(
-            success_raw.get("selector", "")
-        ).strip(),
-        steps=parse_steps(raw.get("steps", []) or []),
+        success_url_contains=success_url,
+        success_selector=success_selector,
+        steps=steps,
+    )
+
+
+def _parse_recorded(raw: Any, password: str) -> LoginConfig:
+    """Recorded auth: steps ARE the login (navigate/fill/click...).
+
+    The ${env:FUSEN_PASS} placeholder recorded by the extension is
+    substituted with the supplied password (GUI field / YAML
+    login.password, itself env-expandable). Without a supplied
+    password, steps env expansion applies, so CLI users can export
+    FUSEN_PASS. Success indicator is mandatory (or derived from a
+    trailing expect_url step).
+    """
+    if not isinstance(raw, dict):
+        raise ConfigError("auth.login must be a map when type=recorded.")
+    raw_steps = raw.get("steps", []) or []
+    if not raw_steps:
+        raise ConfigError(
+            "auth.login.steps is required when type=recorded "
+            "(paste the extension/CLI recorded steps JSON)."
+        )
+    if password:
+        substituted = []
+        for entry in raw_steps:
+            entry = dict(entry) if isinstance(entry, dict) else entry
+            if isinstance(entry, dict) and isinstance(entry.get("value"), str):
+                entry["value"] = entry["value"].replace(
+                    "${env:FUSEN_PASS}", password)
+            substituted.append(entry)
+        steps = parse_steps(substituted)
+    else:
+        steps = parse_steps(raw_steps)  # expands ${env:FUSEN_PASS} or raises
+    success_raw = raw.get("success", {}) or {}
+    success_url = str(success_raw.get("url_contains", "")).strip()
+    success_selector = str(success_raw.get("selector", "")).strip()
+    if not success_url and not success_selector:
+        for step in steps:
+            if step.type == "expect_url" and step.url:
+                success_url = step.url
+    if not success_url and not success_selector:
+        raise ConfigError(
+            "auth.login.success is required for recorded auth: set "
+            "success.url_contains (the extension records it as a "
+            "trailing expect_url step) so a failed login is never "
+            "reported as authenticated."
+        )
+    return LoginConfig(
+        url="", steps=steps,
+        success_url_contains=success_url,
+        success_selector=success_selector,
     )
 
 
@@ -266,6 +329,14 @@ def _build_auth_config(
         cfg.login = _parse_login(auth.get("login", {}) or {})
         if cfg.login is None:
             raise ConfigError("auth.login is required when type=form.")
+
+    elif auth_type == "recorded":
+        login_raw = auth.get("login", {}) or {}
+        password = _expand_env(str(
+            login_raw.get("password", "") if isinstance(login_raw, dict) else ""
+        ))
+        cfg.recorded_password = password
+        cfg.login = _parse_recorded(login_raw, password)
 
     elif auth_type == "cookie":
         cfg.cookies = _parse_cookies(auth.get("cookies", []))

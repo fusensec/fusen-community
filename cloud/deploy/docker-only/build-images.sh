@@ -7,7 +7,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 cd "$ROOT"
 
 TAG="${FUSEN_TAG:-latest}"
-REGISTRY="${FUSEN_REGISTRY:-ghcr.io/hamed-farid}"
+REGISTRY="${FUSEN_REGISTRY:-ghcr.io/fusensec}"
 
 echo "Building Fusen Community images ($TAG)"
 docker build -t "fusen-community-api:$TAG" \

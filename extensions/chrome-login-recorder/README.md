@@ -19,3 +19,5 @@ Fusen GUI.
 
 Password fields are ignored. Add password steps manually with
 `${env:VAR}` placeholders if needed. Do not commit recorded files.
+
+Recording auto-captures the start URL (`navigate`), a `${env:FUSEN_PASS}` password placeholder (value never recorded), and on Stop the landing path as a trailing `expect_url` success check. Use GUI auth type **recorded**, paste steps, and fill the Password field (required); Success URL auto-fills from `expect_url`.

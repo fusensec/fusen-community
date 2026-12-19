@@ -43,7 +43,7 @@ services:
       - minio_data:/data
 
   api:
-    image: ${FUSEN_API_IMAGE:-ghcr.io/hamed-farid/fusen-community-api:latest}
+    image: ${FUSEN_API_IMAGE:-ghcr.io/fusensec/fusen-community-api:latest}
     restart: unless-stopped
     env_file:
       - .env
@@ -67,7 +67,7 @@ services:
       start_period: 30s
 
   web:
-    image: ${FUSEN_WEB_IMAGE:-ghcr.io/hamed-farid/fusen-community-web:latest}
+    image: ${FUSEN_WEB_IMAGE:-ghcr.io/fusensec/fusen-community-web:latest}
     restart: unless-stopped
     depends_on:
       - api
@@ -81,7 +81,7 @@ services:
       start_period: 10s
 
   worker:
-    image: ${FUSEN_WORKER_IMAGE:-ghcr.io/hamed-farid/fusen-community-worker:latest}
+    image: ${FUSEN_WORKER_IMAGE:-ghcr.io/fusensec/fusen-community-worker:latest}
     restart: unless-stopped
     env_file:
       - .env
@@ -99,7 +99,7 @@ services:
       - scanner_data:/app/data
 
   scheduler:
-    image: ${FUSEN_WORKER_IMAGE:-ghcr.io/hamed-farid/fusen-community-worker:latest}
+    image: ${FUSEN_WORKER_IMAGE:-ghcr.io/fusensec/fusen-community-worker:latest}
     restart: unless-stopped
     env_file:
       - .env
@@ -113,7 +113,7 @@ services:
     command: ["python", "-m", "cloud.worker.scheduler"]
 
   data-refresh:
-    image: ${FUSEN_WORKER_IMAGE:-ghcr.io/hamed-farid/fusen-community-worker:latest}
+    image: ${FUSEN_WORKER_IMAGE:-ghcr.io/fusensec/fusen-community-worker:latest}
     restart: unless-stopped
     env_file:
       - .env

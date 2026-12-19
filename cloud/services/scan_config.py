@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 PROFILES = ("quick", "normal")
 _MAX_CHECKS = 50
 _MAX_NAME = 64
-_AUTH_TYPES = ("form", "cookie", "bearer", "basic", "header")
+_AUTH_TYPES = ("form", "recorded", "cookie", "bearer", "basic", "header")
 
 
 def _fernet() -> Fernet:

@@ -61,6 +61,8 @@ class Authenticator:
         t = self.config.type
         if t == "form":
             await self._apply_form(page)
+        elif t == "recorded":
+            await self._apply_recorded(page)
         elif t == "cookie":
             await self._apply_cookie(context)
         elif t == "bearer":
@@ -83,7 +85,7 @@ class Authenticator:
         Raises ``ConfigError`` if a configured success check fails.
         """
         login = self.config.login
-        if self.config.type != "form" or login is None:
+        if self.config.type not in ("form", "recorded") or login is None:
             # For non-form auth we cannot verify without a probe
             # request, which the crawler will perform naturally.
             return
@@ -112,11 +114,29 @@ class Authenticator:
             not login.success_url_contains
             and not login.success_selector
         ):
-            logger.warning(
-                "Auth config has no success indicator. The scan "
-                "will proceed, but treat the report as unverified "
-                "until a success check is added."
+            # Config loading enforces this; defence in depth.
+            raise ConfigError(
+                "Auth verification failed: no success indicator "
+                "configured (success.url_contains is mandatory "
+                "for form/recorded auth)."
             )
+
+    # ----------------------------------------------------------------
+    async def _apply_recorded(self, page: Page) -> None:
+        """Replay recorded steps as the login itself.
+
+        Steps carry navigate/fill/click; the password placeholder was
+        substituted at config load and is never logged.
+        """
+        login = self.config.login
+        assert login is not None
+        logger.info("Auth: replaying %d recorded login step(s)",
+                    len(login.steps))
+        await self._executor.run_all(page, login.steps)
+        try:
+            await page.wait_for_load_state("networkidle", timeout=10000)
+        except Exception:
+            pass
 
     # ----------------------------------------------------------------
     async def _apply_form(self, page: Page) -> None:

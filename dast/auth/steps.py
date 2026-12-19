@@ -27,6 +27,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
+import re
 from dataclasses import dataclass
 from typing import Any, List
 
@@ -35,6 +37,28 @@ from playwright.async_api import Page
 from core.exceptions import ConfigError
 
 logger = logging.getLogger(__name__)
+
+
+_ENV_PATTERN = re.compile(r"\$\{env:([A-Za-z_][A-Za-z0-9_]*)\}")
+
+
+def _expand_env(value: str) -> str:
+    """Expand ${env:NAME} (e.g. recorded password placeholder).
+
+    Raises ConfigError if unset — never type the literal placeholder.
+    """
+    if "${env:" not in value:
+        return value
+    def _repl(m):
+        resolved = os.environ.get(m.group(1))
+        if resolved is None:
+            raise ConfigError(
+                f"Environment variable {m.group(1)!r} referenced in "
+                f"auth steps is not set. Export it before scanning "
+                f"(e.g. FUSEN_PASS=... fusen dast ...)."
+            )
+        return resolved
+    return _ENV_PATTERN.sub(_repl, value)
 
 
 _STEP_TYPES = {
@@ -53,7 +77,7 @@ class StepConfig:
     timeout_ms: int = 5000
 
 
-def parse_steps(raw: Any) -> List[StepConfig]:
+def parse_steps(raw: Any, expand_env: bool = True) -> List[StepConfig]:
     """Validate and convert the raw YAML ``steps`` list."""
     if not raw:
         return []
@@ -74,8 +98,8 @@ def parse_steps(raw: Any) -> List[StepConfig]:
         out.append(StepConfig(
             type=step_type,
             selector=str(entry.get("selector", "")),
-            value=str(entry.get("value", "")),
-            url=str(entry.get("url", "")),
+            value=(_expand_env(str(entry.get("value", ""))) if expand_env else str(entry.get("value", ""))),
+            url=(_expand_env(str(entry.get("url", ""))) if expand_env else str(entry.get("url", ""))),
             key=str(entry.get("key", "Enter")),
             timeout_ms=int(entry.get("timeout_ms", 5000)),
         ))

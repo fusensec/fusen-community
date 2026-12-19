@@ -105,7 +105,7 @@ sudo openssl req -x509 -nodes -newkey rsa:2048 -days 365 \
   -keyout /etc/ssl/fusen/privkey.pem \
   -out /etc/ssl/fusen/fullchain.pem \
   -subj "/C=US/ST=State/L=City/O=Fusen/CN=fusen.internal" \
-  -addext "subjectAltName=DNS:fusen.internal,IP:192.168.1.50"
+  -addext "subjectAltName=DNS:fusen.internal,IP:10.0.0.50"
 sudo chmod 600 /etc/ssl/fusen/privkey.pem
 ```
 

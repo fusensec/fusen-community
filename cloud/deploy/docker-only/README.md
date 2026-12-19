@@ -37,7 +37,7 @@ nano .env                     # secret key, DB/MinIO credentials, public URL, SM
 chmod 600 .env
 
 # if the registry is private:
-echo "$GITHUB_TOKEN" | docker login ghcr.io -u hamed-farid --password-stdin
+echo "$GITHUB_TOKEN" | docker login ghcr.io -u fusensec --password-stdin
 
 bash deploy.sh
 ```

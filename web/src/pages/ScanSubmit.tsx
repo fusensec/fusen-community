@@ -113,6 +113,11 @@ export default function ScanSubmit() {
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
     setErr("");
+    if (scanConfig.auth_error) {
+      setErr(scanConfig.auth_error);
+      toast.error(scanConfig.auth_error);
+      return;
+    }
     const isSastUpload = mode === "upload" && scanType === "sast";
     if (isSastUpload && !repoName.trim()) {
       const msg = "Repository name is required for SAST scans.";

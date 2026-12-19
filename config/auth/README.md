@@ -17,6 +17,7 @@ variable is unset, so a scan can never silently run unauthenticated.
 | `bearer.yaml` | `bearer` | `Authorization: Bearer <token>` |
 | `basic.yaml` | `basic` | HTTP Basic authentication |
 | `header.yaml` | `header` | Arbitrary headers (API keys, custom auth) |
+| `recorded-login.example.yaml` | `recorded` | Extension/CLI recorded steps; password via GUI field or `FUSEN_PASS` |
 
 ## Form login
 
@@ -27,9 +28,19 @@ python main.py dast https://app.example.com \
   --profile custom --auth-config config/auth/form.yaml
 ```
 
-`auth.login.success.url_contains` and/or `selector` are **required in
-practice**: without a success signal the scanner cannot tell a logged-in
-session from a failed login, and the whole crawl may be done anonymously.
+`auth.login.success.url_contains` and/or `selector` are **mandatory**
+for `form` and `recorded` auth (a trailing `expect_url` step also
+satisfies it): without a success signal the scanner cannot tell a
+logged-in session from a failed login, so the config fails to load.
+
+## Recorded login
+
+`fusen record-login <login-url>` and the browser extensions record the
+start URL (`navigate`), coalesced fills, a `${env:FUSEN_PASS}` password
+placeholder (the value is never recorded) and the landing path as a
+trailing `expect_url`. In the GUI choose auth type **recorded**, paste
+the steps and fill the required **Password** field; on the CLI export
+`FUSEN_PASS` before scanning.
 
 `auth.login.steps` replays arbitrary browser actions after the initial
 submit — use it for MFA, SSO redirects and OAuth consent screens. Supported

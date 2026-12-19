@@ -30,12 +30,6 @@ def test_airgap_skips_data_refresh(monkeypatch):
     assert report["reason"] == "airgap"
 
 
-def test_refreshers_include_only_trivy():
-    import cloud.worker.data_refresh as dr
-    names = [name for name, _ in dr._REFRESHERS]
-    assert names == ["trivy"]
-
-
 def test_retire_offline_never_downloads(tmp_path, monkeypatch):
     db = tmp_path / "retire_db.json"
     db.write_text(json.dumps({"jquery": {"vulnerabilities": []}}))
@@ -51,3 +45,38 @@ def test_retire_offline_never_downloads(tmp_path, monkeypatch):
     monkeypatch.setattr(client, "_download", forbidden)
     client._load()
     assert "jquery" in client._db
+
+
+def test_refreshers_include_retire():
+    import cloud.worker.data_refresh as dr
+    names = [name for name, _ in dr._REFRESHERS]
+    assert names == ["trivy", "retire"]
+
+
+def test_startup_refresh_due_logic(tmp_path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    import cloud.worker.data_refresh as dr
+
+    monkeypatch.setattr(dr, "STATE_PATH", tmp_path / "state.json")
+    monkeypatch.delenv("SCANNER_DATA_REFRESH_ON_STARTUP", raising=False)
+    now = datetime.now(timezone.utc)
+    # Never refreshed -> due (fresh install).
+    assert dr._startup_refresh_due(now) is True
+    # Fresh successful refresh -> not due.
+    dr._write_state({"at": now.isoformat(), "ok": True})
+    assert dr._startup_refresh_due(now) is False
+    # Successful but stale (>26h) -> due.
+    dr._write_state(
+        {"at": (now - timedelta(hours=30)).isoformat(), "ok": True})
+    assert dr._startup_refresh_due(now) is True
+    # Recently failed -> wait, no restart loop.
+    dr._write_state(
+        {"at": (now - timedelta(hours=1)).isoformat(), "ok": False})
+    assert dr._startup_refresh_due(now) is False
+    # Failed long ago -> retry.
+    dr._write_state(
+        {"at": (now - timedelta(hours=7)).isoformat(), "ok": False})
+    assert dr._startup_refresh_due(now) is True
+    # Opt-out wins over everything.
+    monkeypatch.setenv("SCANNER_DATA_REFRESH_ON_STARTUP", "false")
+    assert dr._startup_refresh_due(now) is False

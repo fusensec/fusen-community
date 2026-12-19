@@ -58,7 +58,7 @@ semgrep:
     ObjectiveC: "p/objc"
 
   # --- Runtime tuning ---------------------------------------------
-  use_pro: true
+  use_pro: false
   auto_login: true
   install_pro: true
   fallback_to_oss: true

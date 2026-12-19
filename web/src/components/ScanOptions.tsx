@@ -5,6 +5,7 @@ export type ScanConfig = {
   enabled_checks?: string[];
   disabled_checks?: string[];
   auth?: Record<string, unknown>;
+  auth_error?: string;
 };
 
 export const PROFILES = [
@@ -115,7 +116,7 @@ export const CHECK_GROUPS: Group[] = [
   },
 ];
 
-const AUTH_TYPES = ["form", "cookie", "bearer", "basic", "header"];
+const AUTH_TYPES = ["form", "recorded", "cookie", "bearer", "basic", "header"];
 
 function parseRecordedSteps(raw: string | undefined): Record<string, unknown>[] | undefined {
   if (!raw || !raw.trim()) return undefined;
@@ -125,6 +126,39 @@ function parseRecordedSteps(raw: string | undefined): Record<string, unknown>[] 
   } catch {
     return undefined;
   }
+}
+
+function expectUrlFromSteps(raw: string | undefined): string {
+  const steps = parseRecordedSteps(raw);
+  if (!steps) return "";
+  for (let i = steps.length - 1; i >= 0; i--) {
+    if (steps[i].type === "expect_url" && typeof steps[i].url === "string") {
+      return steps[i].url as string;
+    }
+  }
+  return "";
+}
+
+function authValidationError(
+  a: Record<string, string>, enabled: boolean,
+): string {
+  if (!enabled) return "";
+  if (a.type === "form" && !a.success_url?.trim()) {
+    return "Success URL contains is required for form auth — a failed login must never look authenticated.";
+  }
+  if (a.type === "recorded") {
+    const steps = parseRecordedSteps(a.recorded_steps);
+    if (!steps || steps.length === 0) {
+      return "Recorded steps are required for recorded auth.";
+    }
+    if (!a.password) {
+      return "Password is required for recorded auth.";
+    }
+    if (!a.success_url?.trim() && !expectUrlFromSteps(a.recorded_steps)) {
+      return "Success URL contains is required for recorded auth.";
+    }
+  }
+  return "";
 }
 
 export default function ScanOptions({ value, onChange }: {
@@ -172,6 +206,19 @@ export default function ScanOptions({ value, onChange }: {
         },
       };
     }
+    if (type === "recorded") {
+      return {
+        type: "recorded",
+        login: {
+          steps: parseRecordedSteps(a.recorded_steps) || [],
+          success: {
+            url_contains: a.success_url?.trim() ||
+              expectUrlFromSteps(a.recorded_steps),
+          },
+          password: a.password,
+        },
+      };
+    }
     if (type === "cookie") {
       return {
         type: "cookie",
@@ -201,10 +248,14 @@ export default function ScanOptions({ value, onChange }: {
     patch: Partial<ScanConfig>,
     a: Record<string, string> = auth,
     enabled: boolean = authEnabled,
-  ) => onChange({ ...value, ...patch, auth: buildAuth(a, enabled) });
+  ) => onChange({ ...value, ...patch, auth: buildAuth(a, enabled), auth_error: authValidationError(a, enabled) || undefined });
 
   const setAuthField = (key: string, v: string) => {
     const next = { ...auth, [key]: v };
+    if (key === "recorded_steps" && !next.success_url?.trim()) {
+      const expected = expectUrlFromSteps(v);
+      if (expected) next.success_url = expected;
+    }
     setAuth(next);
     update({}, next);
   };
@@ -317,7 +368,8 @@ export default function ScanOptions({ value, onChange }: {
                   automatically (txtUser, pass, email, etc.). Only the values
                   are entered here.
                 </p>
-                <input className="input" placeholder="Success URL contains (e.g. /dashboard)"
+                <label className="label mt-2">Success URL contains *</label>
+                <input className="input" required placeholder="Success URL contains (required, e.g. /dashboard)"
                   value={auth.success_url}
                   onChange={(e) => setAuthField("success_url", e.target.value)} />
                 <div className="mt-2 flex flex-wrap gap-2">
@@ -375,6 +427,71 @@ export default function ScanOptions({ value, onChange }: {
 
               </>
             )}
+
+            {auth.type === "recorded" && (
+              <>
+                <p className="text-[11px] text-slate-500">
+                  Recorded steps are the login itself (navigate, fill,
+                  click). No login URL or username needed — the steps
+                  carry them. Passwords are never recorded; fill the
+                  password below and Fusen substitutes it for the
+                  {'${env:FUSEN_PASS}'} placeholder.
+                </p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <button type="button" className="btn-ghost text-xs"
+                    onClick={() => setShowRecorder((v) => !v)}>
+                    Record with browser
+                  </button>
+                  <button type="button" className="btn-ghost text-xs"
+                    onClick={async () => {
+                      try {
+                        const text = await navigator.clipboard.readText();
+                        if (text) setAuthField("recorded_steps", text);
+                      } catch {
+                        setRecorderError("Clipboard read failed — paste manually.");
+                      }
+                    }}>
+                    Paste from clipboard
+                  </button>
+                </div>
+                {showRecorder && (
+                  <div className="mt-2 rounded border border-sky-900/60 bg-sky-950/30 p-3 text-[11px] leading-relaxed text-slate-300">
+                    Install the Fusen Login Recorder extension, start
+                    recording on the login page, log in, stop, then
+                    <b> Copy steps JSON</b> and paste here. The start URL
+                    and success URL are recorded automatically.
+                  </div>
+                )}
+                {recorderError && (
+                  <p className="mt-1 text-[11px] text-red-400">{recorderError}</p>
+                )}
+                <label className="label mt-2">Recorded steps (JSON) *</label>
+                <textarea
+                  className="input min-h-[110px] font-mono text-xs"
+                  placeholder='[{"type":"navigate","url":"https://app.example.com/login"},...]'
+                  value={auth.recorded_steps || ""}
+                  onChange={(e) => setAuthField("recorded_steps", e.target.value)}
+                />
+                {!!auth.recorded_steps?.trim() && !parseRecordedSteps(auth.recorded_steps) && (
+                  <p className="mt-1 text-[11px] text-red-400">Invalid JSON steps.</p>
+                )}
+                <label className="label mt-2">Password *</label>
+                <input className="input" type="password" required
+                  placeholder="Password (required — substituted into recorded steps)"
+                  value={auth.password}
+                  onChange={(e) => setAuthField("password", e.target.value)} />
+                <label className="label mt-2">Success URL contains *</label>
+                <input className="input" required
+                  placeholder="Success URL contains (required, e.g. /dashboard)"
+                  value={auth.success_url}
+                  onChange={(e) => setAuthField("success_url", e.target.value)} />
+                <p className="text-[11px] text-slate-500">
+                  Auto-filled from the recording's expect_url step when
+                  pasted. Mandatory: a failed login must never look
+                  authenticated.
+                </p>
+              </>
+            )}
             {auth.type === "cookie" && (
               <div className="grid gap-3 sm:grid-cols-3">
                 <input className="input" placeholder="Cookie name"
@@ -401,6 +518,11 @@ export default function ScanOptions({ value, onChange }: {
               <input className="input" placeholder="Username"
                 value={auth.username}
                 onChange={(e) => setAuthField("username", e.target.value)} />
+            )}
+            {!!authValidationError(auth, authEnabled) && (
+              <p className="mt-1 text-[12px] text-red-400">
+                {authValidationError(auth, authEnabled)}
+              </p>
             )}
             {auth.type === "header" && (
               <div className="grid gap-3 sm:grid-cols-2">

@@ -41,7 +41,15 @@ def test_auth_config_from_dict_supports_all_types():
     for auth in (
         {"type": "form", "login": {"url": "https://x/login",
                                     "fields": {"username": "u",
-                                               "password": "p"}}},
+                                               "password": "p"},
+                                    "success": {"url_contains": "/home"}}},
+        {"type": "recorded", "login": {
+            "password": "p",
+            "success": {"url_contains": "/home"},
+            "steps": [{"type": "navigate", "url": "https://x/login"},
+                      {"type": "fill", "selector": "#passw",
+                       "value": "${env:FUSEN_PASS}"},
+                      {"type": "expect_url", "url": "/home"}]}},
         {"type": "cookie", "cookies": [{"name": "s", "value": "v"}]},
         {"type": "bearer", "bearer_token": "t"},
         {"type": "basic", "basic_auth": {"username": "u",

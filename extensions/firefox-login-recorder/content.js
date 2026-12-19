@@ -12,21 +12,45 @@
   }
 
   function push(step) {
-    if (!step.selector) return;
-    browser.storage.local.get({ recording: false, steps: [] }).then((data) => {
+    const selector = step.selector;
+    if (!selector) return;
+    chrome.storage.local.get({ recording: false, steps: [] }, (data) => {
       if (!data.recording) return;
       const steps = data.steps || [];
-      steps.push(step);
-      browser.storage.local.set({ steps });
-    }).catch(() => {});
+      // Drop earlier duplicate fill for same selector+value (e.g. password
+      // placeholder from click, then again from typing).
+      for (let i = steps.length - 1; i >= 0; i--) {
+        if (step.type === "fill" && steps[i].type === "fill" &&
+            steps[i].selector === step.selector && steps[i].value === step.value) {
+          steps.splice(i, 1);
+        }
+      }
+      const last = steps[steps.length - 1];
+      if (step.type === "fill" && last && last.type === "fill" && last.selector === step.selector) {
+        steps[steps.length - 1] = step;  // coalesce per-keystroke fills, keep final value
+      } else if (step.type === "fill" && last && last.type === "click" && last.selector === step.selector) {
+        steps[steps.length - 1] = step;  // drop redundant click before fill
+      } else {
+        steps.push(step);
+      }
+      chrome.storage.local.set({ steps });
+    });
   }
 
   document.addEventListener("click", (e) => {
-    push({ type: "click", selector: css(e.target) });
+    const el = e.target;
+    if (el && el.tagName && el.tagName.toLowerCase() === "input" && el.type === "password") {
+      // Never record the value: insert an env-var placeholder instead.
+      push({ type: "fill", selector: css(el), value: "${env:FUSEN_PASS}" });
+    } else {
+      push({ type: "click", selector: css(el) });
+    }
   }, true);
   document.addEventListener("input", (e) => {
     const el = e.target, tag = el.tagName.toLowerCase();
-    if ((tag === "input" || tag === "textarea") && el.type !== "password") {
+    if (tag === "input" && el.type === "password") {
+      push({ type: "fill", selector: css(el), value: "${env:FUSEN_PASS}" });
+    } else if (tag === "input" || tag === "textarea") {
       push({ type: "fill", selector: css(el), value: el.value });
     }
   }, true);

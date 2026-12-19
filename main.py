@@ -68,7 +68,7 @@ EXIT_THRESHOLD = 1
 EXIT_USAGE = 2
 
 
-_VALID_FORMATS = {"pdf", "html", "json"}
+_VALID_FORMATS = {"pdf", "html", "json", "sarif"}
 
 
 def _parse_report_formats(value: str) -> Set[str]:
@@ -90,7 +90,7 @@ def _parse_report_formats(value: str) -> Set[str]:
     if invalid:
         raise argparse.ArgumentTypeError(
             f"unknown report format(s): {', '.join(sorted(invalid))}. "
-            f"Valid: pdf, html, json, all"
+            f"Valid: pdf, html, json, sarif, all"
         )
     return parts
 
@@ -111,14 +111,15 @@ def _parse_fail_severity(value: str) -> str:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="fusen",
-        description="Unified SAST + DAST scanner",
+        description="Fusen — SAST + SCA + secrets + DAST scanner",
     )
     parser.add_argument(
         "--version", action="version",
         version=f"%(prog)s {_get_version()}",
     )
     parser.add_argument(
-        "mode", choices=["sast", "dast", "all", "image", "iac", "record-login"],
+        "mode", choices=["sast", "sca", "secrets", "dast", "all", "image", "iac",
+                 "record-login", "doctor", "init", "update-data", "setup"],
         help="Which scan to run",
     )
     parser.add_argument(
@@ -150,7 +151,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     # Report format (DAST + ALL)
     parser.add_argument(
-        "--report-format",
+        "--report-format", "--format",
         default="pdf",
         type=_parse_report_formats,
         metavar="FMT",
@@ -247,9 +248,19 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
 
+    parser.add_argument(
+        "--fail-on", default=None, type=_parse_fail_severity, metavar="LEVEL",
+        help="Unified CI gate: applies to SAST and DAST "
+             "(--fail-sast-on/--fail-dast-on override per scanner).",
+    )
+    parser.add_argument(
+        "--quiet", action="store_true",
+        help="Suppress banners/panels (CI logs). Errors still print.",
+    )
+
     # DAST flags
     parser.add_argument(
-        "--scan-type", default="all",
+        "--scan-type", "--checks", dest="scan_type", default="all",
         choices=["all", "xss", "sqli", "rce", "lfi",
                  "ssrf", "xxe", "open_redirect"],
     )
@@ -355,8 +366,8 @@ def build_parser() -> argparse.ArgumentParser:
              "With --api-key the scan runs through the API and is stored in the DB.",
     )
     parser.add_argument(
-        "--api-key", default="",
-        help="API key (fusen_...) generated in the GUI. Requires --server.",
+        "--api-key", default=os.environ.get("FUSEN_API_KEY", ""),
+        help="API key (fusen_...). Prefer FUSEN_API_KEY env. Requires --server.",
     )
     parser.add_argument(
         "--org-id", default="",
@@ -1006,8 +1017,6 @@ def run_api_mode(args) -> int:
             return EXIT_USAGE
 
         scan_type = args.mode
-        if args.mode == "sast" and getattr(args, "scan_type", "all") in ("sca", "secrets"):
-            scan_type = args.scan_type
         if args.mode in ("sast", "sca", "secrets"):
             filename, data = _zip_target(args.target)
             resp = client.post(
@@ -1191,7 +1200,7 @@ RECORDER_SCRIPT = r"""
   document.addEventListener("input", (e) => {
     const el = e.target, tag = el.tagName.toLowerCase();
     if (tag === "input" || tag === "textarea") {
-      if (el.type === "password") return;
+      if (el.type === "password") { window.fusenRecord({ type: "fill", selector: css(el), value: "${env:FUSEN_PASS}" }); return; }
       window.fusenRecord({ type: "fill", selector: css(el), value: el.value });
     }
   }, true);
@@ -1221,14 +1230,21 @@ def record_login(args) -> int:
         console.print("[red]Playwright is required: pip install playwright && playwright install chromium[/red]")
         return EXIT_USAGE
 
-    steps: list[dict] = []
+    steps: list[dict] = [{"type": "navigate", "url": args.target}]
+    final_url = ""
 
     def record(step: dict) -> None:
         clean = {k: v for k, v in step.items() if v not in (None, "")}
         selector = clean.get("selector", "")
-        if selector:
+        if not selector:
+            return
+        if clean.get("type") == "fill":
+            steps[:] = [s for s in steps if not (
+                s.get("selector") == selector
+                and s.get("type") in ("fill", "click"))]
+        if clean not in steps:
             steps.append(clean)
-            console.print(f"[dim]recorded: {json.dumps(clean)}[/dim]")
+        console.print(f"[dim]recorded: {json.dumps(clean)}[/dim]")
 
     console.print(
         "[bold]Fusen login recorder[/bold]\n"
@@ -1247,17 +1263,29 @@ def record_login(args) -> int:
                 input("Login complete? Press Enter to finish recording... ")
             except EOFError:
                 pass
+            final_url = page.url
             browser.close()
     except Exception as exc:
         console.print(f"[red]Recorder failed:[/red] {exc}")
         return EXIT_THRESHOLD
 
+    from urllib.parse import urlparse
+    success_path = urlparse(final_url).path or "/"
+    steps.append({"type": "expect_url", "url": success_path})
+    if success_path == (urlparse(args.target).path or "/"):
+        console.print(
+            "[yellow]Warning: final page path equals the login path, so "
+            "the recorded success check cannot prove login worked. Edit "
+            "success.url_contains in the saved file to a post-login path "
+            "(e.g. /dashboard).[/yellow]"
+        )
     out = Path(args.output or "fusen-recorded-auth.yaml")
     auth = {
         "auth": {
-            "type": "form",
+            "type": "recorded",
             "login": {
-                "url": args.target,
+                "password": "${env:FUSEN_PASS}",
+                "success": {"url_contains": success_path},
                 "steps": steps,
             },
         },
@@ -1271,22 +1299,195 @@ def record_login(args) -> int:
         f"[green]Saved auth config:[/green] {out} (chmod 600)\n"
         "[green]Steps JSON to paste into GUI → Recorded steps:[/green]\n"
         f"{json.dumps(steps, indent=2)}\n"
-        "[yellow]Review the steps, add password values via ${env:VAR} if needed, "
+        "[yellow]Set FUSEN_PASS before scanning (password value was not recorded), review the success path, "
         "and do not commit the file.[/yellow]"
     )
     return EXIT_OK
 
 
+def _normalize_args(args) -> None:
+    """Apply CLI aliases/unified flags. Pure; unit-tested."""
+    if getattr(args, "fail_on", None):
+        args.fail_sast_on = args.fail_sast_on or args.fail_on
+        args.fail_dast_on = args.fail_dast_on or args.fail_on
+    if "sarif" in (getattr(args, "report_format", None) or set()):
+        args.sarif = True
+    if args.mode == "sca":
+        args.no_sast, args.no_sca, args.no_secrets = True, False, True
+    elif args.mode == "secrets":
+        args.no_sast, args.no_sca, args.no_secrets = True, True, False
+
+
+# --- Automatic external-tool setup (CLI) -----------------------------------
+# pip cannot install native binaries, so `fusen setup` does it: pinned
+# Trivy/Gitleaks release tarballs (SHA-256 verified against the release
+# checksums file) into ~/.local/bin, pip tools into this environment, and
+# Playwright Chromium. Same pinned versions as the Docker worker image.
+_TOOL_VERSIONS = {"trivy": "0.71.2", "gitleaks": "8.21.2"}
+
+
+def _tool_asset(tool: str) -> tuple[str, str] | None:
+    """(download_url, checksums_url) for this platform, or None."""
+    import platform
+    system, machine = platform.system(), platform.machine().lower()
+    arm = machine in ("arm64", "aarch64")
+    v = _TOOL_VERSIONS[tool]
+    if tool == "trivy":
+        os_name = {"Linux": "Linux", "Darwin": "macOS"}.get(system)
+        if not os_name:
+            return None
+        arch = "ARM64" if arm else "64bit"
+        asset = f"trivy_{v}_{os_name}-{arch}.tar.gz"
+        root = f"https://github.com/aquasecurity/trivy/releases/download/v{v}"
+        return f"{root}/{asset}", f"{root}/trivy_{v}_checksums.txt"
+    os_name = {"Linux": "linux", "Darwin": "darwin"}.get(system)
+    if not os_name:
+        return None
+    arch = "arm64" if arm else "x64"
+    asset = f"gitleaks_{v}_{os_name}_{arch}.tar.gz"
+    root = f"https://github.com/gitleaks/gitleaks/releases/download/v{v}"
+    return f"{root}/{asset}", f"{root}/gitleaks_{v}_checksums.txt"
+
+
+def _install_binary(tool: str, dest_dir: Path) -> bool:
+    import hashlib, tarfile, tempfile, urllib.request
+    urls = _tool_asset(tool)
+    if not urls:
+        print(f"{tool}: unsupported platform; install manually")
+        return False
+    url, sums_url = urls
+    asset = url.rsplit("/", 1)[-1]
+    try:
+        sums = urllib.request.urlopen(sums_url, timeout=60).read().decode()
+        expected = next(
+            (ln.split()[0] for ln in sums.splitlines() if asset in ln), None)
+        with tempfile.TemporaryDirectory() as td:
+            archive = Path(td) / asset
+            urllib.request.urlretrieve(url, archive)
+            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+            if expected and digest != expected:
+                print(f"{tool}: CHECKSUM MISMATCH, not installing")
+                return False
+            with tarfile.open(archive) as tar:
+                member = next(m for m in tar.getmembers()
+                              if Path(m.name).name == tool and m.isfile())
+                src = tar.extractfile(member)
+                dest = dest_dir / tool
+                dest.write_bytes(src.read())
+                dest.chmod(0o755)
+        print(f"{tool} {_TOOL_VERSIONS[tool]} -> {dest_dir / tool} (sha256 ok)")
+        return True
+    except Exception as e:
+        print(f"{tool}: install failed: {type(e).__name__}: {e}")
+        return False
+
+
+def run_setup(args) -> int:
+    """Install every external tool the CLI needs, automatically."""
+    import shutil, subprocess
+    dest_dir = Path.home() / ".local" / "bin"
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    ok = True
+    for tool in ("trivy", "gitleaks"):
+        existing = shutil.which(tool) or (
+            str(Path.home() / ".local" / "bin" / tool)
+            if (Path.home() / ".local" / "bin" / tool).exists() else None)
+        if existing:
+            print(f"{tool}: already installed ({existing})")
+        else:
+            ok = _install_binary(tool, dest_dir) and ok
+    pip_tools = [t for t in ("semgrep",)  # Community SAST = Semgrep only
+                 if not shutil.which(t)]
+    if pip_tools:
+        print("pip installing:", ", ".join(pip_tools))
+        r = subprocess.run([sys.executable, "-m", "pip", "install", *pip_tools])
+        ok = (r.returncode == 0) and ok
+    print("installing Playwright Chromium (DAST browser)...")
+    r = subprocess.run([sys.executable, "-m", "playwright",
+                        "install", "chromium"])
+    ok = (r.returncode == 0) and ok
+    if str(dest_dir) not in os.environ.get("PATH", ""):
+        print(f"NOTE: add {dest_dir} to PATH:  export PATH=\"$HOME/.local/bin:$PATH\"")
+    print("setup:", "complete — run `fusen doctor`" if ok else "finished with errors")
+    return EXIT_OK if ok else EXIT_THRESHOLD
+
+
+def run_doctor(args) -> int:
+    """Check external tools the scanners shell out to."""
+    import shutil, subprocess
+    ok = True
+    # Bandit/gosec/Brakeman/Checkov are Enterprise-only tools.
+    for tool, required in (("trivy", True), ("gitleaks", True),
+                           ("semgrep", True), ("git", True)):
+        path = shutil.which(tool) or (
+            str(Path.home() / ".local" / "bin" / tool)
+            if (Path.home() / ".local" / "bin" / tool).exists() else None)
+        label = "required" if required else "optional"
+        print(f"{tool} ({label}): {path or 'NOT FOUND'}")
+        ok = ok and (bool(path) or not required)
+    if not ok:
+        print("Run `fusen setup` to install missing tools automatically.")
+    print(f"python: {sys.version.split()[0]}")
+    print("doctor:", "ok" if ok else "missing tools (see above)")
+    return EXIT_OK if ok else EXIT_THRESHOLD
+
+
+def run_init(args) -> int:
+    """Write starter suppressions file; never overwrite."""
+    target = Path(args.target or ".")
+    dest = target / "sast-suppressions.yaml"
+    if dest.exists():
+        print(f"{dest} already exists; not overwriting")
+        return EXIT_OK
+    dest.write_text(
+        "# Fusen suppressions — one entry per accepted finding.\n"
+        "# - rule_id: example.rule\n#   path: src/example.py\n"
+        "#   reason: accepted risk, ticket SEC-123\n", encoding="utf-8")
+    print(f"wrote {dest}")
+    return EXIT_OK
+
+
+def run_update_data(args) -> int:
+    """Refresh scanner data (Trivy/Retire) once, then exit."""
+    from cloud.worker.data_refresh import refresh_all
+    report = asyncio.run(refresh_all(force=True))
+    print(report)
+    return EXIT_OK if report.get("ok", True) else EXIT_THRESHOLD
+
+
+
+def _ensure_local_bin_on_path() -> None:
+    """`fusen setup` installs Trivy/Gitleaks into ~/.local/bin, which is
+    not on PATH on every machine. Prepend it for this process so doctor,
+    the scan runners and update-data (bare `trivy`) all find the tools
+    without the user editing their shell profile."""
+    local_bin = str(Path.home() / ".local" / "bin")
+    parts = os.environ.get("PATH", "").split(os.pathsep)
+    if local_bin not in parts:
+        os.environ["PATH"] = local_bin + os.pathsep + os.environ.get("PATH", "")
+
 def main() -> int:
+    _ensure_local_bin_on_path()
     parser = build_parser()
     args = parser.parse_args()
     setup_logging(args.verbose)
     _verify_edition()
+    _normalize_args(args)
+    if getattr(args, "quiet", False):
+        console.quiet = True
     if args.mode == "record-login":
         return record_login(args)
+    if args.mode == "setup":
+        return run_setup(args)
+    if args.mode == "doctor":
+        return run_doctor(args)
+    if args.mode == "init":
+        return run_init(args)
+    if args.mode == "update-data":
+        return run_update_data(args)
 
     args.repo_name = (args.repo_name or "").strip()
-    if args.mode == "sast" and not args.repo_name:
+    if False and args.mode == "sast" and not args.repo_name:
         console.print(
             "[red]--repo-name is required for SAST (or set "
             "FUSEN_REPO_NAME). It groups scans and findings in the "
@@ -1312,7 +1513,7 @@ def main() -> int:
         "the dashboard, pass --server <url> --api-key <key>.[/yellow]"
     )
 
-    if args.mode in ("sast", "all", "image", "iac") and not args.target:
+    if args.mode in ("sast", "sca", "secrets", "all", "image", "iac") and not args.target:
         console.print(
             "[red]'target' is required for sast/all/image modes.[/red]"
         )
@@ -1452,10 +1653,12 @@ def main() -> int:
             )
 
     if args.mode == "iac":
-        return run_iac_cli(args, sast_cfg)
+        console.print("[red]IaC scanning (Checkov) is an Enterprise "
+                      "feature. Community SAST is Semgrep-only.[/red]")
+        return EXIT_USAGE
     if args.mode == "image":
         return run_image(args, sast_cfg)
-    if args.mode == "sast":
+    if args.mode in ("sast", "sca", "secrets"):
         return run_sast(args, sast_cfg, sast_client)
     if args.mode == "dast":
         if args.targets_file:

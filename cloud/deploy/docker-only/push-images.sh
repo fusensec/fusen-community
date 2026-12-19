@@ -2,10 +2,10 @@
 # MAINTAINER ONLY — push built images to the registry.
 set -euo pipefail
 TAG="${FUSEN_TAG:-latest}"
-REGISTRY="${FUSEN_REGISTRY:-ghcr.io/hamed-farid}"
+REGISTRY="${FUSEN_REGISTRY:-ghcr.io/fusensec}"
 
 echo "${GITHUB_TOKEN:?set GITHUB_TOKEN with write:packages}" \
-  | docker login ghcr.io -u "${GITHUB_USER:-hamed-farid}" --password-stdin
+  | docker login ghcr.io -u "${GITHUB_USER:-fusensec}" --password-stdin
 for name in api web worker; do
   docker push "$REGISTRY/fusen-community-$name:$TAG"
 done

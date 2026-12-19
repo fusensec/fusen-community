@@ -186,13 +186,13 @@ export default function Docs() {
           <strong className="text-sky-300">Quick example:</strong> run a safe first scan, review confirmed evidence, then export a report.
         </div>
         <Code>{`# 1) Quick first scan (DAST)
-fusen --url https://demo.example.com -p quick
+fusen dast https://demo.example.com --profile quick
 
 # 2) Scan local source code (SAST)
-fusen /path/to/your/project --source-only
+fusen sast /path/to/your/project
 
 # 3) Full scan + report (SAST + DAST)
-fusen /path/to/your/project --url https://demo.example.com -p normal -o report.pdf`}</Code>
+fusen all /path/to/your/project --dast-url https://demo.example.com --profile normal -o report.pdf`}</Code>
         <Code>{`[HIGH] SQL Injection (confirmed)  |  CWE-89  |  POST /api/login
 Evidence: payload returned a valid authenticated response
 Proof: screenshot + request/response attached to the report
@@ -291,14 +291,14 @@ Fix: use parameterized queries and server-side validation`}</Code>
           <code>image</code> and <code>iac</code>. With the default
           <code>1</code>, the supervisor starts 8 worker processes. Total
           parallel scans = sum of per-queue counts. Runtime changes are made in
-          Admin → Worker pool in Enterprise only; Community and Trial keep the
+          Admin → Worker pool in Enterprise only; Community keeps the
           fixed default.
         </P>
 
       <Section title="Complete feature index">
         <P>
           <b>Scanning:</b> SAST (Semgrep-only in Community), DAST, SCA,
-          secrets, container image, IaC (Checkov), API fuzzing and
+          secrets, container image, API fuzzing and
           cross-engine correlation.
         </P>
         <P>
@@ -318,7 +318,7 @@ Fix: use parameterized queries and server-side validation`}</Code>
         </P>
         <P>
           <b>Workers:</b> per-queue concurrency with app-managed balancing;
-          fixed 8 workers in Community/Trial, changeable in Enterprise only.
+          fixed 8 workers in Community, changeable in Enterprise only.
         </P>
         <P>
           <b>Deployment:</b> source stack, source-free <code>docker-only/</code>
@@ -381,7 +381,6 @@ Fix: use parameterized queries and server-side validation`}</Code>
               ["Advanced profiles (comprehensive / custom)", "No", "Yes"],
               ["Integrations page (Jira, ServiceNow, Linear, GitHub Issues, GitLab Issues, Azure Boards, chat, SIEM)", "No", "Yes"],
               ["IDE plugins (VS Code, JetBrains, Neovim)", "No", "Yes"],
-              ["Quotas, trial surveys, trial expiry (Trial build)", "No", "No"],
             ].map(([name, c, e]) => (
               <tr key={name} className="border-b border-slate-900">
                 <td className="py-2 pr-3">{name}</td>
@@ -395,8 +394,7 @@ Fix: use parameterized queries and server-side validation`}</Code>
           Community focuses on the core scanner: CLI, web UI, API keys and
           Semgrep-only SAST, with SCA/secrets/image as separate scan types.
           Enterprise adds organisations, advanced engines, the integration
-          catalog and IDE plugins. Trial is a separate build for time-limited
-          evaluation and is not covered by this comparison.
+          catalog and IDE plugins.
         </P>
       </Section>
 
@@ -425,7 +423,7 @@ playwright install chromium
 fusen --version
 
 # Self-host with Docker images (no source checkout)
-git clone https://github.com/hamed-farid/fusen-community.git
+git clone https://github.com/fusensec/fusen-community.git
 cd fusen-community/cloud/deploy/docker-only
 cp .env.example .env
 docker compose up -d`}</Code>
@@ -439,10 +437,15 @@ docker compose up -d`}</Code>
       </Section>
 
         <P>
-          <b>Optional enhancements:</b> Wappalyzer (more technology
-          fingerprints), the SQL tamper framework, Bandit and Checkov are not
-          required for core scans. Install them with
-          <code className="text-sky-300">pip install -e &quot;.[enhancements]&quot;</code>.
+          <b>External tools:</b> <code className="text-sky-300">pip install -e .</code>
+          installs Python dependencies only. Run
+          <code className="text-sky-300">fusen setup</code> once to auto-install
+          Semgrep (pip), pinned Trivy 0.71.2 / Gitleaks 8.21.2 binaries
+          (SHA-256 verified, into ~/.local/bin) and Playwright Chromium;
+          <code className="text-sky-300">fusen doctor</code> verifies them.
+          Bandit, gosec, Brakeman and Checkov/IaC are Enterprise-only.
+          <code className="text-sky-300">requirements-cloud.txt</code> is
+          cloud-stack only, not needed for CLI.
           <code className="text-sky-300">pyproject.toml</code> is the
           authoritative CLI dependency file;
           Installation is driven solely by
@@ -465,6 +468,17 @@ docker compose up -d`}</Code>
           <code>extensions/firefox-login-recorder/</code>, start recording,
           log in, stop, copy the steps JSON, then use <b>Record with browser</b> /
           <b>Paste from clipboard</b> in this form to load it.
+        </P>
+        <P>
+          <b>Credential safety:</b> passwords are never recorded, but other
+          typed values (username, codes in text fields) are stored in
+          plaintext in extension storage/clipboard until cleared. Recording
+          is global across tabs while on — stop and Clear immediately after
+          login. Use a dedicated least-privilege test account, reference
+          secrets as <code>${"${env:VAR}"}</code>, never commit auth files.
+          Auth types: form, recorded, cookie, bearer, basic, header. Success URL is mandatory for form and recorded auth; the extension records it automatically as a trailing expect_url step. Recorded auth: paste steps, fill the required Password field (substituted for the ${"${env:FUSEN_PASS}"} placeholder). GUI-submitted
+          auth is encrypted at rest. Full guide:
+          <code>docs/auth-and-recording.md</code>.
         </P>
       </Section>
 
@@ -610,7 +624,7 @@ fusen sast ./src --repo-name my-api --sarif -o sast.pdf
 fusen sast ./src --repo-name my-api \\
   --server http://localhost:3000 --api-key fusen_... --sarif -o sast.pdf
 
-# Enterprise/Trial: scope the scan to an organisation
+# Enterprise: scope the scan to an organisation
 fusen dast https://staging.example.com --repo-name staging \\
   --server http://localhost:3000 --api-key fusen_... \\
   --org-id <org-uuid> --profile normal -o dast.pdf
@@ -666,7 +680,7 @@ SKIP_SEMGREP_PRO=1            # build-time only; 0 = pre-bake Pro into image`}</
       <Section title="9. SAST configuration in detail (config/sastconfig.yaml)">
         <Code>{`# Semgrep engine
 semgrep:
-  use_pro: true              # Pro main engine; false forces OSS
+  use_pro: false             # OSS engine (Community default); true = Semgrep Pro with your token
   auto_login: true
   install_pro: true
   fallback_to_oss: true      # retry with OSS if Pro fails (missing token/login)
@@ -707,14 +721,16 @@ baseline: ""                 # path to a previous run
 suppressions: []             # rule ids or file paths to ignore`}</Code>
         <P>
           <span className="font-semibold text-white">Community SAST is Semgrep-only.</span>{" "}
-          `edition.only_semgrep: true` in config/sastconfig.yaml skips Trivy,
-          Gitleaks and the language-specific tools during SAST runs. Use the
-          standalone SCA / Secrets scan types for those engines.
+          `edition.only_semgrep: true` in config/sastconfig.yaml means
+          Semgrep is the only SAST engine (Bandit/gosec/Brakeman are
+          Enterprise-only). A SAST run still executes all phases: Semgrep
+          SAST + Trivy SCA + Gitleaks secrets; --no-sast/--no-sca/--no-secrets
+          skip phases, and standalone sca / secrets modes exist.
         </P>
         <P>
-          The cloud worker loads this file at runtime. With use_pro: true and no
-          SEMGREP_APP_TOKEN, scans fall back to OSS automatically. Set use_pro: false
-          to force OSS. CLI runs accept -cs &lt;file&gt; to override the path.
+          The cloud worker loads this file at runtime. Community defaults to
+          use_pro: false (OSS). Set use_pro: true only with your own
+          SEMGREP_APP_TOKEN to use Semgrep Pro. CLI runs accept -cs &lt;file&gt; to override the path.
           Baseline and suppression files let you adopt the scanner incrementally.
         </P>
       </Section>
@@ -741,7 +757,7 @@ auth:
   login_url: ""
   username: ""
   password: ""
-  # Enterprise/Trial: per-target auth config via --auth-config / scan_config
+  # Enterprise: per-target auth config via --auth-config / scan_config
 checks:
   enabled: []                # empty = all enabled checks for the profile
   disabled: []
@@ -753,7 +769,7 @@ checks:
   tls: true
   bruteforce_params: false
   wappalyzer: true
-oob:                          # Enterprise/Trial only
+oob:                          # Enterprise only
   enabled: false
   server: ""
   token: ""
@@ -772,7 +788,7 @@ browser:
           CLI: --profile quick|normal selects the matching YAML, while
           -cd &lt;file&gt; takes precedence. In the GUI choose the profile on the
           New Scan page. Deeper profiles, OOB/Nuclei/exploit-db checks, Postman
-          collection scanning and custom check selection are Enterprise/Trial
+          collection scanning and custom check selection are Enterprise
           capabilities; Community keeps the in-band baseline only.
         </P>
       </Section>
@@ -780,14 +796,14 @@ browser:
       <Section title="Edition mode (SCANNER_MODE)">
         <P>
           <code className="text-sky-300">SCANNER_MODE</code> identifies the
-          deployed edition: <code>community</code>, <code>enterprise</code> or
-          <code>trial</code>. Use the value matching the repo/image — do not
+          deployed edition: <code>community</code> or <code>enterprise</code>.
+          Use the value matching the repo/image — do not
           copy env files between editions. Only <code>enterprise</code> allows
-          runtime worker-concurrency changes; Community and Trial keep the
-          fixed pool of 1 worker per queue. Trial also enforces quotas and
-          expiry; Community uses open self-registration.
+          runtime worker-concurrency changes; Community keeps the
+          fixed pool of 1 worker per queue. Community uses open self-registration
+          — restrict it before exposing an instance.
         </P>
-        <Code>{`SCANNER_MODE=community        # or enterprise / trial
+        <Code>{`SCANNER_MODE=community        # or enterprise
 SCANNER_RESULT_POLICY=honest  # reporting policy (not edition)
 SCANNER_DAST_PROFILE=normal   # DAST preset
 SCANNER_RETENTION_ENABLED=true`}</Code>
@@ -857,13 +873,10 @@ SCANNER_LLM_MODEL=
 SCANNER_LLM_TIMEOUT_MS=600000
 SCANNER_LLM_MIN_SEVERITY_FOR_TRIAGE=MEDIUM
 
-# --- Enterprise/Trial only ---
+# --- Enterprise only ---
 SCANNER_LICENSE_ENFORCEMENT=false
 SCANNER_SSO_ENABLED=false
-SCANNER_OOB_CLASSES=...
-# --- Trial only ---
-SCANNER_TRIAL_ENABLED=true
-SCANNER_TRIAL_DAYS=14`}</Code>
+SCANNER_OOB_CLASSES=...`}</Code>
         <P>
           Only the variables relevant to your build are read. Unknown keys are
           ignored. Secrets belong in .env (chmod 600) and never in Git; CI should
@@ -881,7 +894,7 @@ SCANNER_TRIAL_DAYS=14`}</Code>
         </P>
         <Code>{`SCANNER_LLM_ENABLED=true
 SCANNER_LLM_PROVIDER=ollama              # or "openai" for OpenAI-compatible APIs
-SCANNER_OLLAMA_HOST=http://192.168.1.156:11434
+SCANNER_OLLAMA_HOST=http://localhost:11434
 SCANNER_LLM_BASE_URL=                    # alias for Ollama host; for openai: https://openrouter.ai/api/v1
 SCANNER_LLM_API_KEY=                     # only for OpenAI-compatible providers
 SCANNER_LLM_MODEL=deepseek-coder-v2:16b
@@ -949,7 +962,7 @@ sudo openssl req -x509 -nodes -newkey rsa:2048 -days 365 \\
   -keyout /etc/ssl/fusen/privkey.pem \\
   -out /etc/ssl/fusen/fullchain.pem \\
   -subj "/CN=fusen.internal" \\
-  -addext "subjectAltName=DNS:fusen.internal,IP:192.168.1.50"
+  -addext "subjectAltName=DNS:fusen.internal,IP:10.0.0.50"
 sudo chmod 600 /etc/ssl/fusen/privkey.pem`}</Code>
         <P>
           Verify with <code className="text-sky-300">openssl s_client -connect your-domain:443 -servername your-domain</code>
@@ -998,7 +1011,7 @@ curl -sS -X PATCH "$FUSEN_URL/api/v1/dashboard/findings/$FINDING_ID/status" \\
   -H "Authorization: Bearer $FUSEN_API_KEY" -H 'Content-Type: application/json' \\
   -d '{"status":"ACCEPTED","note":"Risk accepted by app team","accepted_until":"2027-01-14T00:00:00Z"}'
 
-# IaC (Checkov) — CLI / API
+# IaC (Checkov) — Enterprise only; Community prints an Enterprise message
 fusen iac ./infra --repo-name infra --sarif -o iac.pdf
 curl -sS -X POST "$FUSEN_URL/api/v1/scans/upload" \\
   -H "Authorization: Bearer $FUSEN_API_KEY" \\
@@ -1028,7 +1041,7 @@ curl -sS -X POST "$FUSEN_URL/api/v1/scans/upload" \\
           config/dastconfig_quick.yaml (and their -openai variants), including
           enabled checks and authentication. Custom profiles (selecting exactly
           which checks run) and the full integration catalog are{" "}
-          <span className="text-sky-300">Enterprise/Trial</span> capabilities and
+          <span className="text-sky-300">Enterprise</span> capabilities and
           are not part of Community.
         </P>
         <Code>{`# Add a custom Semgrep rule
@@ -1043,7 +1056,7 @@ curl -sS -X POST "$FUSEN_URL/api/v1/scans/upload" \\
 --profile normal       # config/dastconfig.yaml
 -cd my-profile.yaml    # explicit config wins
 
-# Enterprise/Trial extras: OOB collaborators (Interactsh), Nuclei templates,
+# Enterprise extras: OOB collaborators (Interactsh), Nuclei templates,
 # exploit-db, Postman collections, PQC checks, compliance exports and
 # integrations (webhooks, ticketing, SIEM).`}</Code>
       </Section>
@@ -1279,7 +1292,7 @@ Invoke-RestMethod -Method Patch -Uri "$base/dashboard/findings/<finding-id>/stat
           completion and failures are dispatched to the configured targets.
           Organisations, invitations, RBAC, SSO/OIDC, licence enforcement,
           compliance exports (SOC 2, ISO 27001, PCI DSS, HIPAA, GDPR, NIST CSF,
-          CIS) and the custom-profile product are also Enterprise/Trial only.
+          CIS) and the custom-profile product are also Enterprise only.
         </P>
         <P>
           To add capability yourself in Community, use the explicit extension
@@ -1354,7 +1367,7 @@ docker compose restart worker scheduler`}</Code>
           <b>The default pool is 1 worker per queue</b> (8 queues = 8 worker
           processes). `SCANNER_WORKER_CONCURRENCY` is only the startup value for
           each queue. Only the Enterprise edition allows changing worker counts
-          at runtime in Admin → Worker pool; Community and Trial show the fixed
+          at runtime in Admin → Worker pool; Community show the fixed
           default read-only. The application balances processes within ~15
           seconds. Total parallel scans = sum of per-queue counts.
         </P>
@@ -1365,6 +1378,51 @@ docker compose restart worker scheduler`}</Code>
         </P>
       </Section>
 
+
+
+      <Section title="CLI modes, scheduling and data refresh (0.1.0 Alpha)">
+        <p>
+          Modes: <code>sast</code>, <code>sca</code> (Trivy only),{" "}
+          <code>secrets</code> (Gitleaks only), <code>dast</code>,{" "}
+          <code>all</code>, <code>image</code>, <code>iac</code>{" "}
+          (Enterprise only), <code>record-login</code>, plus utilities{" "}
+          <code>setup</code> (auto-install external tools), <code>doctor</code>{" "}
+          (check required/optional tools), <code>init</code> (starter
+          suppressions file) and <code>update-data</code> (refresh Trivy +
+          Retire data). Full reference: <code>docs/cli.md</code> in the repo.
+        </p>
+        <Code>{`fusen sca . --fail-on high --format json,sarif --quiet
+fusen secrets . --fail-on critical
+fusen dast https://staging.example.com --checks xss --fail-on high
+export FUSEN_API_KEY=fusen_...   # preferred over --api-key
+fusen sast . --server http://localhost:3000`}</Code>
+        <p>
+          <code>--checks</code> (alias <code>--scan-type</code>) filters only
+          injector vulnerability types; crawl, headers, cookies, CSRF, CORS,
+          JWT, IDOR and library SCA still run. <code>--fail-on</code> is the
+          unified CI gate (exit 1 on threshold, 2 on usage errors).
+        </p>
+        <p>
+          <strong>Scheduling:</strong> due scans are checked every minute;
+          schedules use real 5-field cron in <strong>UTC</strong> (for
+          example <code>0 9 * * 1-5</code> = weekdays 09:00 UTC). The daily
+          retention pass currently deletes nothing in Community, and
+          disabling it does not stop scheduled scans.
+        </p>
+        <p>
+          <strong>Data refresh:</strong> Trivy and Retire.js data refresh
+          daily at 04:00 UTC and on startup when stale (&gt;26h), atomically;
+          air-gapped installs (<code>SCANNER_AIRGAP=true</code>) skip
+          downloads and use pre-loaded data.
+        </p>
+        <p>
+          <strong>Zero-page DAST scans:</strong> if <code>pages_scanned</code>{" "}
+          is 0 (error-page root, WAF block, off-scope redirect), per-page
+          checks did not run and zero findings is not a clean result. Scan
+          the real app/login path with the normal profile — the quick
+          profile disables client-library SCA.
+        </p>
+      </Section>
 
       <Section title="22. Troubleshooting">
         <Code>{`# Email not arriving

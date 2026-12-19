@@ -34,7 +34,7 @@ actually exploitable.
 - **SCA** — dependency CVEs (Trivy) plus client-side library checks
   (jQuery/Dojo/etc. via Trivy → Retire.js → OSV → NVD cascade)
 - **Secrets** — Gitleaks + Trivy secret rules
-- **Container images & IaC** — image CVE/secret scanning; Checkov for IaC
+- **Container images** — image CVE/secret scanning (IaC/Checkov is Enterprise-only)
 - **Correlation & proof** — SAST↔DAST matching, PoC screenshots,
   request/response evidence
 - **Reports** — PDF, JSON, SARIF, CycloneDX SBOM; baselines, suppressions,
@@ -73,28 +73,42 @@ git clone https://github.com/fusensec/fusen-community.git
 cd fusen-community
 python3 -m venv .venv && . .venv/bin/activate
 pip install -e .
-playwright install chromium   # for DAST
-
-fusen sast /path/to/source --repo-name my-api --sarif -o sast.pdf
+fusen setup                        # Semgrep + Trivy + Gitleaks + Chromium
+fusen doctor                       # check engines/data before first scan
+fusen sast /path/to/source --format sarif -o sast.pdf   # SAST + SCA + secrets
+fusen sca /path/to/source --fail-on high
+fusen secrets /path/to/source --fail-on high
 fusen dast https://app.example.com --profile normal -o dast.pdf
 fusen all /path/to/source --dast-url https://app.example.com --profile normal
 ```
+
+`fusen setup` installs Playwright Chromium (`playwright install chromium`)
+for DAST/record-login. On a fresh Linux host missing browser system
+libraries, also run `sudo playwright install-deps chromium` (or install the
+distro packages) — setup does not use sudo.
 
 Use `--profile normal` for client-side library (vulnerable JS/CSS) findings;
 `quick` disables that check. If a report shows `pages_scanned: 0`, the start
 URL likely returned an error/WAF page — scan the real app/login path instead.
 That is not evidence the target is clean.
 
-CI: use exit codes with `--fail-sast-on` / `--fail-dast-on`, SARIF output, or
-API mode (`--server` + `--api-key` from the dashboard) to store scans in the
-web UI.
+CI: use exit codes with `--fail-on high` (or the per-scanner
+`--fail-sast-on` / `--fail-dast-on`), `--format json,sarif`, `--quiet`, or
+API mode (`--server` + `FUSEN_API_KEY` env var) to store scans in the web UI.
+`--checks xss,sqli` limits DAST injector check types (`--scan-type` is kept
+as a deprecated alias); it does not disable the other DAST checks.
+
+Full documentation: [docs/](docs/README.md) — CLI reference, configuration,
+DAST, scheduling (5-field cron, UTC), data refresh, Docker deployment, API,
+reports and troubleshooting.
 
 ## Community vs Enterprise
 
 | | Community (this repo) | Enterprise (early access) |
 |---|---|---|
 | Licence | AGPL-3.0-or-later, free | Commercial |
-| SAST / SCA / secrets / image / IaC | ✅ | ✅ |
+| SAST (Semgrep) / SCA / secrets / image | ✅ | ✅ |
+| Bandit, gosec, Brakeman, Checkov (IaC) | — | ✅ |
 | DAST profiles | quick, normal | + comprehensive, custom |
 | Blind/OOB confirmation | — | ✅ |
 | LLM Top 10 / PQC TLS checks | — | ✅ |
@@ -146,5 +160,5 @@ especially welcome.
 ## Licence
 
 AGPL-3.0-or-later — see [LICENSE](LICENSE). Third-party tools and data
-(Semgrep, Trivy, Gitleaks, Checkov, Wappalyzer, Playwright, …) retain their
+(Semgrep, Trivy, Gitleaks, Wappalyzer, Playwright, …) retain their
 own licences; see [NOTICE.md](NOTICE.md).

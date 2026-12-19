@@ -45,6 +45,7 @@ auth:
     url: http://x/login
     fields:
       username: ${env:APP_USERNAME}
+    success: {url_contains: /dashboard}
 """,
     )
     cfg = load_auth_config(p)
@@ -62,6 +63,8 @@ auth:
     url: http://x/login
     fields:
       username: ${env:NOT_SET_ANYWHERE}
+    success:
+      url_contains: /dashboard
 """,
     )
     with pytest.raises(ConfigError, match="NOT_SET_ANYWHERE"):
@@ -89,6 +92,7 @@ auth:
   login:
     url: http://x/login
     fields: {u: a, p: b}
+    success: {url_contains: /dashboard}
     steps:
       - type: teleport
 """,

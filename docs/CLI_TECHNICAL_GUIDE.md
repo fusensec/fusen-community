@@ -60,7 +60,7 @@ Exit codes: `0` ok, `1` threshold hit / scan failure, `2` usage/config error.
 1. **Semgrep** (`_run_semgrep`) — universal packs + per-language packs from detected languages + validated custom rules. Invalid rules are skipped with a warning.
 2. **Trivy** — SCA + secrets in one pass (`--no-sca`).
 3. **Gitleaks** — secrets (`--no-secrets`).
-4. **Language extras** — `sast/language_tools.py` selects tools by detected language and `enable_*` config flags; each runner self-checks `is_available()`. **Community ships an empty registry** — extra engines belong to Enterprise/Trial.
+4. **Language extras** — `sast/language_tools.py` selects tools by detected language and `enable_*` config flags; each runner self-checks `is_available()`. **Community ships an empty registry** — extra engines belong to Enterprise.
 5. Same-origin SRI filter, reachability analysis, LLM triage, deduplication, severity/CVSS reconciliation.
 6. Reports: PDF always; JSON/SARIF/baseline optional.
 
@@ -149,7 +149,7 @@ Docker image publication: package version in `pyproject.toml`, image tags via
 | Symptom | Fix |
 |---|---|
 | `config not found` after pip install | Reinstall the wheel; `packaged_path()` needs bundled YAML |
-| `runner unavailable` | Install the binary or use Enterprise/Trial for extra engines |
+| `runner unavailable` | Install the binary or use Enterprise for extra engines |
 | Image scan empty or fails | Check `trivy --version`, image ref/tar path, and network access for DB |
 | Login fails | Secrets via `${env:NAME}`; success URL must be unique to authenticated pages |
 | WAF block pages reported as findings | Check `verdict`/evidence — WAF 200 pages are rejected by the confirmer |

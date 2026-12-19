@@ -457,7 +457,7 @@ class SastOrchestrator:
                 self.warnings.append(f"Semgrep failed: {e}")
                 self.progress.finish("failed")
 
-        if not self.no_sca and not semgrep_only:
+        if not self.no_sca:
             sca_before = len(out)
             try:
                 self.progress.start(
@@ -478,7 +478,7 @@ class SastOrchestrator:
                 self.warnings.append(f"Trivy failed: {e}")
                 self.progress.finish("failed")
 
-        if not self.no_secrets and not semgrep_only:
+        if not self.no_secrets:
             try:
                 self.progress.start("Gitleaks")
                 gl = self._run_gitleaks(target)

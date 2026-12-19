@@ -1,15 +1,38 @@
 <!doctype html>
 <html><head><meta charset="utf-8"><style>
-body{width:280px;font-family:sans-serif;font-size:13px;padding:12px}
-button{display:block;width:100%;margin:6px 0;padding:8px;cursor:pointer}
-code{font-size:11px;word-break:break-all}
+  *{box-sizing:border-box}
+  body{width:300px;margin:0;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;
+    background:linear-gradient(160deg,#04122e 0%,#02081a 70%);color:#e8f1ff;padding:16px}
+  .head{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+  .head img{width:40px;height:40px;border-radius:10px}
+  .title{font-size:15px;font-weight:700;letter-spacing:.2px}
+  .sub{font-size:11px;color:#8fb8e8}
+  #status{display:flex;align-items:center;gap:8px;background:rgba(20,90,200,.15);
+    border:1px solid rgba(60,150,255,.35);border-radius:10px;padding:9px 12px;
+    font-size:12.5px;margin-bottom:12px}
+  #status::before{content:"";width:8px;height:8px;border-radius:50%;background:#3b82f6;
+    box-shadow:0 0 8px #3b82f6;flex:none}
+  button{display:block;width:100%;margin:7px 0;padding:10px;border:0;border-radius:10px;
+    font-size:13px;font-weight:600;cursor:pointer;transition:filter .15s}
+  button:hover{filter:brightness(1.15)}
+  #start{background:linear-gradient(90deg,#0ea5e9,#2563eb);color:#fff}
+  #stop{background:#1e3a5f;color:#dbeafe}
+  #copy{background:#12325e;color:#dbeafe}
+  #clear{background:transparent;color:#93b8dd;border:1px solid rgba(120,170,240,.35)}
+  .note{font-size:11px;color:#8fb8e8;line-height:1.5;margin:12px 2px 0}
+  .note b{color:#cfe6ff}
 </style></head><body>
-<b>Fusen Login Recorder</b>
-<div id="status">Idle</div>
-<button id="start">Start recording</button>
-<button id="stop">Stop recording</button>
-<button id="copy">Copy steps JSON</button>
-<button id="clear">Clear</button>
-<p>Password values are never recorded.</p>
+  <div class="head">
+    <img src="icons/logo.png" alt="Fusen">
+    <div><div class="title">Fusen Login Recorder</div>
+    <div class="sub">DAST authenticated-scan steps</div></div>
+  </div>
+  <div id="status">Idle</div>
+  <button id="start">● Start recording</button>
+  <button id="stop">■ Stop recording</button>
+  <button id="copy">Copy steps JSON</button>
+  <button id="clear">Clear</button>
+  <p class="note"><b>Password values are never recorded.</b>
+  Review steps before use, add secrets via <code>${env:VAR}</code>, never commit them.</p>
 <script src="popup.js"></script>
 </body></html>

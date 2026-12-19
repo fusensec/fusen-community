@@ -14,28 +14,13 @@ from cloud.api.deps import current_user, db_session, require_scope
 from cloud.db.models.user import User
 from cloud.db.models.org import Membership
 from cloud.db.models.schedule import ScanSchedule
+from cloud.services.cron import next_run  # noqa: F401  (re-exported)
 
 router = APIRouter(prefix="/schedules", tags=["schedules"])
 write_scope = require_scope("scan")
 read_scope = require_scope("read")
 
 ALLOWED = {"sast", "dast", "sca", "secrets", "combined", "image", "iac"}
-
-
-def next_run(cron: str) -> datetime:
-    """Compute next run for a simple 'M H * * *' cron, else daily 03:00."""
-    now = datetime.now(timezone.utc)
-    try:
-        parts = (cron or "").split()
-        minute, hour = int(parts[0]), int(parts[1])
-        if not (0 <= minute < 60 and 0 <= hour < 24):
-            raise ValueError
-    except Exception:
-        minute, hour = 0, 3
-    nxt = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
-    if nxt <= now:
-        nxt += timedelta(days=1)
-    return nxt
 
 
 class ScheduleIn(BaseModel):

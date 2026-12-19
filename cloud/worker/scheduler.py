@@ -1,11 +1,11 @@
-"""Nightly retention scheduler.
+"""Scheduler: due-scan checks every minute, retention once a day.
 
-Runs once per day at a configurable UTC hour. Community has no
-subscription expiry, so the retention pass is a no-op by design.
-
-Config:
-  SCANNER_RETENTION_ENABLED=true        — set to false to disable
-  SCANNER_RETENTION_HOUR_UTC=3          — hour of day (0–23)
+Every tick (default 60s, ``SCANNER_SCHEDULER_INTERVAL_SECONDS``) enqueues
+enabled scan schedules whose ``next_run_at`` has passed, so schedule times
+are honoured to the minute. The retention pass runs once per day at
+``SCANNER_RETENTION_HOUR_UTC`` (default 3) and can be disabled with
+``SCANNER_RETENTION_ENABLED=false`` — disabling retention does NOT stop
+scheduled scans.
 """
 from __future__ import annotations
 
@@ -64,7 +64,6 @@ async def _run_once() -> None:
                 logger.warning("Retention error: %s", err)
         except Exception:
             logger.exception("Retention: pass failed")
-        await run_due_schedules()
 
 
 async def run_due_schedules() -> None:
@@ -73,7 +72,7 @@ async def run_due_schedules() -> None:
     from pathlib import Path as FsPath
     from sqlalchemy import select
 
-    from cloud.api.routes.schedules import next_run
+    from cloud.services.cron import next_run
     from cloud.db.models.schedule import ScanSchedule
     from cloud.db.session import get_session_factory, init_engine
     from cloud.services import queue_service, scan_service
@@ -112,46 +111,39 @@ async def run_due_schedules() -> None:
 
 
 def main() -> None:
+    import os
     settings = get_settings()
-    enabled = bool(getattr(settings, "retention_enabled", True))
+    retention_enabled = bool(getattr(settings, "retention_enabled", True))
     hour_utc = int(getattr(settings, "retention_hour_utc", 3))
-
-    if not enabled:
-        logger.info(
-            "Retention disabled by config. Sleeping forever."
-        )
-        while not _shutdown:
-            time.sleep(60)
-        return
+    interval = max(5, int(os.environ.get(
+        "SCANNER_SCHEDULER_INTERVAL_SECONDS", "60")))
 
     signal.signal(signal.SIGTERM, _handle_signal)
     signal.signal(signal.SIGINT, _handle_signal)
-
     logger.info(
-        "Retention scheduler started (daily at %02d:00 UTC)", hour_utc,
+        "Scheduler started (due-scan check every %ds, retention %s at %02d:00 UTC)",
+        interval, "on" if retention_enabled else "off", hour_utc,
     )
-
+    last_retention_date = None
     while not _shutdown:
-        wait = _seconds_until_next_run(hour_utc)
-        logger.info(
-            "Next retention run in %.1f hours", wait / 3600,
-        )
-        # Sleep in 30-second chunks so SIGTERM is handled promptly.
+        try:
+            asyncio.run(run_due_schedules())
+        except Exception:
+            logger.exception("Due-schedule check raised")
+        now = datetime.now(timezone.utc)
+        if (retention_enabled and now.hour == hour_utc
+                and last_retention_date != now.date()):
+            last_retention_date = now.date()
+            try:
+                asyncio.run(_run_once())
+            except Exception:
+                logger.exception("Retention run raised")
         slept = 0.0
-        while slept < wait and not _shutdown:
-            chunk = min(30.0, wait - slept)
+        while slept < interval and not _shutdown:
+            chunk = min(5.0, interval - slept)
             time.sleep(chunk)
             slept += chunk
-
-        if _shutdown:
-            break
-
-        try:
-            asyncio.run(_run_once())
-        except Exception:
-            logger.exception("Retention run raised")
-
-    logger.info("Retention scheduler stopped")
+    logger.info("Scheduler stopped")
 
 
 if __name__ == "__main__":

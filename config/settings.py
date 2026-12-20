@@ -59,6 +59,23 @@ logger = logging.getLogger(__name__)
 _ENV_RE = re.compile(r"\$\{env:([A-Za-z_][A-Za-z0-9_]*)\}")
 
 
+def _as_bool(value, default=False):
+    """Parse YAML booleans robustly: quoted "false" must be False.
+
+    bool("false") is True in Python, so a quoted use_pro: "false"
+    previously still enabled Semgrep Pro install attempts.
+    """
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    return str(value).strip().lower() in (
+        "true", "yes", "on", "1",
+    )
+
+
 def _expand_env(value: Any) -> str:
     """Expand ``${env:NAME}`` in a config string."""
     if value is None:
@@ -145,9 +162,9 @@ class SastConfig:
     semgrep_language_packs: Dict[str, str] = field(
         default_factory=lambda: dict(_DEFAULT_LANGUAGE_PACKS)
     )
-    semgrep_use_pro: bool = True
-    semgrep_auto_login: bool = True
-    semgrep_install_pro: bool = True
+    semgrep_use_pro: bool = False
+    semgrep_auto_login: bool = False
+    semgrep_install_pro: bool = False
     semgrep_fallback_to_oss: bool = True
     semgrep_timeout: int = 300
     semgrep_scan_timeout: int = 3600
@@ -539,9 +556,9 @@ def load_sast_config(path: str | Path) -> SastConfig:
         semgrep_configs=universal,
         semgrep_language_packs_enabled=lang_packs_enabled,
         semgrep_language_packs=lang_packs,
-        semgrep_use_pro=bool(sem.get("use_pro", True)),
-        semgrep_auto_login=bool(sem.get("auto_login", True)),
-        semgrep_install_pro=bool(sem.get("install_pro", True)),
+        semgrep_use_pro=_as_bool(sem.get("use_pro"), False),
+        semgrep_auto_login=_as_bool(sem.get("auto_login"), False),
+        semgrep_install_pro=_as_bool(sem.get("install_pro"), False),
         semgrep_fallback_to_oss=bool(
             sem.get("fallback_to_oss", True)
         ),

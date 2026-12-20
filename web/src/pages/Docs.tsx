@@ -192,7 +192,7 @@ fusen dast https://demo.example.com --profile quick
 fusen sast /path/to/your/project
 
 # 3) Full scan + report (SAST + DAST)
-fusen all /path/to/your/project --dast-url https://demo.example.com --profile normal -o report.pdf`}</Code>
+fusen combine /path/to/your/project --dast-url https://demo.example.com --profile normal -o report.pdf`}</Code>
         <Code>{`[HIGH] SQL Injection (confirmed)  |  CWE-89  |  POST /api/login
 Evidence: payload returned a valid authenticated response
 Proof: screenshot + request/response attached to the report
@@ -524,10 +524,10 @@ docker compose up -d
         <P>
           CLI equivalent for the same source scan:
         </P>
-        <Code>{`fusen sast ./src --sarif -o sast.pdf --fail-sast-on HIGH
+        <Code>{`fusen sast ./src --format pdf,sarif -o sast.pdf --fail-sast-on HIGH
 fusen sast ./src --baseline old.json --write-baseline new.json
 fusen dast https://staging.example.com --profile normal -o dast.pdf
-fusen image redis:7-alpine -o image.json --report-format json`}</Code>
+fusen image redis:7-alpine -o image.json --format json`}</Code>
       </Section>
 
       <Section title="5. Web GUI and cloud service">
@@ -561,54 +561,55 @@ GET  /api/v1/queue/status`}</Code>
       <Section title="6. CLI commands in detail">
         <P>
           The CLI is local: it does not connect to the cloud database. All output
-          is written to the paths you pass with -o / --sarif. This makes it the
+          is written to the paths you pass with -o / --format. This makes it the
           simplest option for CI/CD gating.
         </P>
         <Code>{`fusen --version
 fusen sast <path>        [options]   # source code: Semgrep + Trivy + Gitleaks
 fusen dast <url>         [options]   # live URL: DAST checks
-fusen all   <url>        [options]   # SAST + DAST combined
+fusen combine <path> <url> [options] # SAST + DAST, single combined report
+fusen dast bulk <targets.txt>       # bulk DAST (local-only, no --server)
 fusen image <image-ref>  [options]   # container image with Trivy
 
 # Most-used options
 -o, --output PATH            PDF output path (mode specific)
---report-format pdf,json,html  DAST report formats (comma separated or all)
---sarif                       write SARIF for SAST
+--format pdf,json,html,sarif  report formats (comma separated)
 --profile quick|normal        select DAST profile config
 -cd, --dast-config PATH       explicit DAST YAML (wins over --profile)
 -cs, --sast-config PATH       explicit SAST YAML
---scan-type all|sast|dast|sca|secrets  limit engines in 'all' mode
 --no-sast / --no-sca / --no-secrets    skip individual SAST engines
 --baseline PATH               compare against a previous run
 --write-baseline PATH         save current results as a baseline
 --suppressions PATH              YAML/JSON suppressions file
---fail-sast-on LEVEL          exit non-zero at/above this severity (SAST)
---fail-dast-on LEVEL          exit non-zero at/above this severity (DAST)
---no-fail                     never fail the process on findings
+--fail-on LEVEL               exit non-zero at/above this severity
 --auth-config PATH            per-target DAST authentication config
---targets-file PATH           many DAST targets from a file
---headless / --no-headless    browser visibility for DAST`}</Code>
+fusen dast bulk <file>        many DAST targets (local-only)
+--headed                      show browser (headless default)`}</Code>
         <P>
           Examples:
         </P>
         <Code>{`# Full SAST with all report formats and a CI failure threshold
-fusen sast ./app -o sast.pdf --sarif --fail-sast-on HIGH
+fusen sast ./app -o sast.pdf --format pdf,sarif --fail-on high
 
 # Baseline mode: only report newly introduced issues
 fusen sast ./app --baseline baseline.json --write-baseline new.json
 
 # DAST with custom profile and auth
 fusen dast https://staging.example.com -cd config/dastconfig.yaml \\
-  --auth-config config/auth/target.yaml --report-format all -o dast.pdf
+  --auth-config config/auth/target.yaml --format pdf,json,html -o dast.pdf
 
 # Image scan (Trivy); Semgrep SAST config is still loaded for report metadata
-fusen image redis:7-alpine -o image.pdf --report-format json`}</Code>
+fusen image redis:7-alpine -o image.pdf --format json`}</Code>
         <P>
           Exit codes: 0 = clean/accepted, non-zero = threshold reached or scan
-          error. Use --no-fail if you only want artifacts. SAST always writes a
-          PDF and JSON; --sarif adds machine-readable SARIF for CI upload.
+          error. Omit --fail-on if you only want artifacts. SAST always writes a
+          PDF and JSON; --format sarif adds machine-readable SARIF for CI upload.
         </P>
       </Section>
+
+      <P>
+          Combine mode writes ONE combined report per requested format (default reports/combined_report.pdf) containing SAST findings, DAST findings and correlations with proof linking the code flaw to the exploiting request. In the GUI, correlations are on the Scan Detail Correlations tab. Bulk DAST is local-only and does not support --server/--api-key.
+        </P>
 
       <Section title="7. CLI API mode vs local mode">
         <P>
@@ -618,11 +619,11 @@ fusen image redis:7-alpine -o image.pdf --report-format json`}</Code>
           derive it from the target if omitted.
         </P>
         <Code>{`# Local: results are written to files only
-fusen sast ./src --repo-name my-api --sarif -o sast.pdf
+fusen sast ./src --repo-name my-api --format pdf,sarif -o sast.pdf
 
 # API: scan stored in the DB and visible in the GUI
 fusen sast ./src --repo-name my-api \\
-  --server http://localhost:3000 --api-key fusen_... --sarif -o sast.pdf
+  --server http://localhost:3000 --api-key fusen_... --format pdf,sarif -o sast.pdf
 
 # Enterprise: scope the scan to an organisation
 fusen dast https://staging.example.com --repo-name staging \\
@@ -1076,7 +1077,7 @@ curl -sS -X POST "$FUSEN_URL/api/v1/scans/upload" \\
 - uses: actions/setup-python@v5
   with: { python-version: "3.11" }
 - run: pip install -e .
-- run: fusen sast . --sarif -o sast.pdf --fail-sast-on HIGH
+- run: fusen sast . --format pdf,sarif -o sast.pdf --fail-sast-on HIGH
 - uses: actions/upload-artifact@v4
   if: always()
   with: { name: fusen-sast, path: sast.pdf }
@@ -1086,7 +1087,7 @@ scan:
   image: python:3.11
   script:
     - pip install -e .
-    - fusen sast . --sarif -o sast.pdf --fail-sast-on HIGH
+    - fusen sast . --format pdf,sarif -o sast.pdf --fail-sast-on HIGH
   artifacts:
     when: always
     paths: [sast.pdf]`}</Code>
@@ -1393,11 +1394,9 @@ docker compose restart worker scheduler`}</Code>
         </p>
         <Code>{`fusen sca . --fail-on high --format json,sarif --quiet
 fusen secrets . --fail-on critical
-fusen dast https://staging.example.com --checks xss --fail-on high
 export FUSEN_API_KEY=fusen_...   # preferred over --api-key
 fusen sast . --server http://localhost:3000`}</Code>
         <p>
-          <code>--checks</code> (alias <code>--scan-type</code>) filters only
           injector vulnerability types; crawl, headers, cookies, CSRF, CORS,
           JWT, IDOR and library SCA still run. <code>--fail-on</code> is the
           unified CI gate (exit 1 on threshold, 2 on usage errors).

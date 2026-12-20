@@ -292,6 +292,7 @@ class SastOrchestrator:
         output_pdf: Optional[str] = None,
         write_json: bool = True,
         write_sarif: bool = True,
+        write_pdf: bool = True,
         write_baseline_path: Optional[str] = None,
         report_title: str | None = None,
     ) -> ScanSummary:
@@ -403,7 +404,7 @@ class SastOrchestrator:
 
         # --- Phase 5: Reports -------------------------------------
         pdf_path: Optional[str] = None
-        if output_pdf or True:  # PDF is always written
+        if write_pdf:
             self.progress.start("Writing PDF report")
             try:
                 pdf_path = self._write_pdf(summary, output_pdf, title=report_title)

@@ -57,9 +57,9 @@ semgrep:
     ObjectiveC: "p/objc"
 
   # --- Runtime tuning ---------------------------------------------
-  use_pro: true
-  auto_login: true
-  install_pro: true
+  use_pro: false  # opt-in: true only with Semgrep Pro token
+  auto_login: false
+  install_pro: false
   fallback_to_oss: true
   timeout: 300
   scan_timeout: 3600

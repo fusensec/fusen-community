@@ -322,7 +322,7 @@ Network requirements: outbound HTTPS for vulnerability databases (Trivy), Semgre
 
 ## Setup from source
 
-> **Semgrep: Pro is the main engine; OSS is the automatic fallback.** `config/sastconfig.yaml` ships with `use_pro: true` (and `auto_login: true`). With a Semgrep App token, the worker installs and uses Semgrep Pro. With no token, scans automatically fall back to the free OSS engine — nothing else to configure, and no error.
+> **Semgrep OSS is the default engine; Pro is opt-in.** `config/sastconfig.yaml` ships with `use_pro: false`. With a Semgrep App token, the worker installs and uses Semgrep Pro. With no token, scans automatically fall back to the free OSS engine — nothing else to configure, and no error.
 
 **To enable full Pro functionality, just add the token:**
 1. Paste your token in `.env`: `SEMGREP_APP_TOKEN=<your-token>` (get one at semgrep.dev).
@@ -390,7 +390,6 @@ python main.py all /path/to/source --dast-url https://app.example.com \
 
 Useful flags: `--format`, `-o/--output`, `--baseline`,
 `--write-baseline`, `--suppressions`, `--fail-on`, `--fail-on`,
-`--fail-on`, `--no-sca`, `--no-secrets`, `--checks`.
 `--dast-config` overrides the profile with an explicit YAML file;
 authenticated DAST configs live in `config/auth/` and reference secrets via
 `${env:NAME}`.
@@ -565,7 +564,7 @@ fusen image redis:7-alpine --repo-name infra-images \
 `--org-id` is optional; Enterprise/Trial require an organisation for GUI scans,
 so set it there when automating. In Community the default org is assigned
 automatically. The CLI polls the scan until completion, downloads PDF/JSON
-(and SARIF with `--sarif`), and honours `--fail-on` / `--fail-on`.
+(and SARIF with `--format sarif`), and honours `--fail-on` / `--fail-on`.
 
 ## CLI vs Docker/GUI version
 

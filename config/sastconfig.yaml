@@ -59,8 +59,8 @@ semgrep:
 
   # --- Runtime tuning ---------------------------------------------
   use_pro: false
-  auto_login: true
-  install_pro: true
+  auto_login: false
+  install_pro: false
   fallback_to_oss: true
   timeout: 300
   scan_timeout: 3600

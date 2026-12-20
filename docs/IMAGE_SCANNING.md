@@ -13,7 +13,7 @@ fusen image ./saved-image.tar --no-llm --format pdf,sarif
 
 - Target is an image reference (`:tag` optional) or a saved `.tar` archive.
 - `--profile` does not apply; image scans run through the Trivy image mode.
-- Reports: PDF (default), JSON and SARIF (`--sarif`).
+- Reports: PDF (default), JSON and SARIF (`--format sarif`).
 - `--fail-on LEVEL` makes the CLI exit non-zero at/above a severity.
 
 ## GUI

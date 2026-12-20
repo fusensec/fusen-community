@@ -23,7 +23,7 @@ Modes:
 ```bash
 fusen sast  /path/to/source        # static analysis
 fusen dast  https://target.test    # dynamic testing
-fusen all   /path/to/source --dast-url https://target.test
+fusen combine   /path/to/source --dast-url https://target.test
 fusen image repo/name:tag --no-llm --format pdf,sarif        # container image
 ```
 
@@ -44,7 +44,6 @@ fusen image repo/name:tag --no-llm --format pdf,sarif        # container image
 | `--sarif` | sast | Write SARIF 2.1.0 alongside PDF/JSON |
 | `--fail-on LEVEL`, `--fail-on LEVEL` | both | Non-zero exit at/above threshold; report always written, FPs excluded |
 | `--fail-on` | both | Disable threshold exits |
-| `--checks` | dast | Restrict to `all,xss,sqli,rce,lfi,ssrf,xxe,open_redirect` |
 | `--headed` | dast | Browser mode (default headless in CI) |
 | `--auth-config PATH` | dast | YAML auth config; secrets via `${env:NAME}` |
 | `--dast-url URL` | all | DAST target in `all` mode |
@@ -108,7 +107,7 @@ with an `IMAGE:` prefix. Add a new mode in `main.py`, a GUI button in
 `runner.py`/`scanner_runner.py`.
 
 ### Add a report format / LLM provider
-- Reports: `dast/reporting/` and `sast/reporting/`; expose through CLI `--format` / `--sarif`.
+- Reports: `dast/reporting/` and `sast/reporting/`; expose through CLI `--format`.
 - LLM: `shared/llm_factory.py` (`ollama` / `openai`-compatible, including OpenRouter).
 
 ## 6. For security engineers

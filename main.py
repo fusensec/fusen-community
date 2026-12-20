@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import io
 import os
+import pathlib
 import sys
 import time
 import zipfile
@@ -109,11 +110,12 @@ def _parse_fail_severity(value: str) -> str:
 
 
 
-_COMMANDS = ["sast", "sca", "secrets", "dast", "all", "image", "iac",
+_COMMANDS = ["sast", "sca", "secrets", "dast", "combine", "all", "image", "iac",
              "record-login", "doctor", "init", "update-data", "setup"]
 _ALIASES = {"update": "update-data", "check": "doctor"}
 _REMOVED_FLAGS = {
-    "--scan-type": "--checks",
+    "--scan-type": "(all checks always run)",
+    "--checks": "(all checks always run)",
     "--sarif": "--format sarif",
     "--report-format": "--format",
     "--fail-sast-on": "--fail-on",
@@ -172,6 +174,8 @@ def _normalize_args(parser, args):
         api_key="", org_id=None, verbose=False, quiet=False,
         postman=None, postman_environment=None,
     )
+    if getattr(args, "mode", None) == "all":
+        args.mode = "combine"
     for key, value in defaults.items():
         if not hasattr(args, key):
             setattr(args, key, value)
@@ -186,7 +190,7 @@ def _normalize_args(parser, args):
     args.fail_dast_on = args.fail_on
     args.no_fail = False
     # --checks -> internal scan_type (flag itself removed)
-    args.scan_type = args.checks
+    args.scan_type = "all"  # all checks always run
     # headless default; --headed shows the browser
     args.headless = False if args.headed else None
     # API key from env when flag omitted
@@ -221,14 +225,14 @@ def build_parser() -> argparse.ArgumentParser:
             "  fusen sast ./src --fail-on high\n"
             "  fusen dast https://example.com --profile quick\n"
             "  fusen dast bulk targets.txt --skip-failed\n"
-            "  fusen all ./src https://example.com\n"
+            "  fusen combine ./src https://example.com\n"
             "  fusen doctor\n"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("--version", action="version",
                         version=f"%(prog)s {_get_version()}")
-    sub = parser.add_subparsers(dest="mode", metavar="command")
+    sub = parser.add_subparsers(dest="mode", metavar="{sast,sca,secrets,dast,combine,image,iac,record-login,doctor,init,update-data,setup}")
 
     def common(p, *, server=True):
         p.add_argument("-o", "--output", default=None,
@@ -281,10 +285,6 @@ def build_parser() -> argparse.ArgumentParser:
                        help="Explicit DAST YAML; overrides --profile")
         p.add_argument("--profile", choices=("quick", "normal"), default="normal",
                        help="DAST profile (default: normal)")
-        p.add_argument("--checks", default="all",
-                       choices=["all", "xss", "sqli", "rce", "lfi",
-                                "ssrf", "xxe", "open_redirect"],
-                       help="Restrict injector checks (default: all)")
         p.add_argument("--headed", action="store_true",
                        help="Show browser (headless is the default)")
         if auth:
@@ -308,7 +308,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("target", help="Target URL")
     dast_flags(p); llm(p); common(p)
 
-    p = sub.add_parser("dast-bulk", help=argparse.SUPPRESS)
+    p = sub.add_parser("dast-bulk", help="Bulk DAST (use: fusen dast bulk <file>)")
     p.add_argument("targets_file", help="File with one target URL per line")
     p.add_argument("--resume", "--targets-resume", dest="targets_resume",
                    default=None, help="Override resume file path")
@@ -323,7 +323,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help="Retry failed target up to N times total (0 = forever)")
     dast_flags(p, auth=False); llm(p); common(p)
 
-    p = sub.add_parser("all", help="SAST + DAST combined")
+    p = sub.add_parser("combine", aliases=["all"], help="SAST + DAST combined")
     p.add_argument("target", help="File/directory to scan")
     p.add_argument("dast_target", nargs="?", default=None,
                    help="URL to run DAST against")
@@ -358,6 +358,13 @@ def build_parser() -> argparse.ArgumentParser:
         if name == "init":
             p.add_argument("-o", "--output", default=None,
                            help="Output path (default: fusen.yaml)")
+    # Hide internal dast-bulk from help (use: fusen dast bulk <file>)
+    try:
+        sub._choices_actions = [
+            a for a in sub._choices_actions if a.dest != "dast-bulk"
+        ]
+    except Exception:
+        pass
     return parser
 
 
@@ -672,7 +679,7 @@ def run_sast(
         target=args.target,
         output_pdf=args.output,
         write_json=True,
-        write_sarif=bool(getattr(args, "sarif", False)),
+        write_sarif=False,  # single combined report only
         write_baseline_path=getattr(args, "write_baseline", None),
     )
 
@@ -737,9 +744,9 @@ async def run_dast(
             target_url=args.target,
             scan_type=args.scan_type,
             output_pdf=args.output if "pdf" in formats else None,
-            write_html="html" in formats,
-            write_json="json" in formats,
-            write_pdf="pdf" in formats,
+            write_html=False,
+            write_json=False,
+            write_pdf=False,
         )
     except TargetUnreachable as e:
         console.print(
@@ -849,6 +856,404 @@ async def run_dast_bulk(
     return EXIT_OK
 
 
+# combined-report-style-v2: same cover/colors/styles as SAST+DAST PDFs
+def _combined_payload(combined, sast_summary, dast_summary):
+    """Dict for the single combined report (JSON/HTML/PDF share it)."""
+    def _findings(summary):
+        return [f.to_dict() for f in (summary.findings if summary else [])]
+    payload = combined.to_dict()
+    payload["report_type"] = "combined"
+    payload["sast_findings"] = _findings(sast_summary)
+    payload["dast_findings"] = _findings(dast_summary)
+    payload["counts"] = {
+        "sast": len(payload["sast_findings"]),
+        "dast": len(payload["dast_findings"]),
+        "combined": combined.total_findings,
+        "correlations": len(combined.correlations or []),
+    }
+    by_corr = {}
+    for f in combined.findings:
+        if getattr(f, "correlation_id", None):
+            by_corr.setdefault(f.correlation_id, []).append(f)
+    for corr in payload.get("correlations") or []:
+        proof = []
+        for f in by_corr.get(corr.get("id"), []):
+            proof.append({
+                "source": f.source, "rule_id": f.rule_id,
+                "severity": f.severity, "file_path": f.file_path,
+                "start_line": f.start_line, "url": f.url,
+                "field_name": f.field_name, "payload": f.payload,
+                "evidence": f.evidence,
+                "exploitation_steps": f.exploitation_steps,
+            })
+        corr["proof"] = proof
+    return payload
+
+
+def _combined_pdf(path, payload, combined, sast_summary, dast_summary):
+    """Combined PDF reusing the SAST/DAST report design system.
+
+    Cover, ColoredHeader, KpiBox, severity palette/badges, chart,
+    header band and footer all come from sast.reporting.pdf_report
+    (identical constants in dast.reporting.pdf_report); detailed
+    findings are rendered by each edition generator's own
+    _render_finding/_render so formatting matches the standalone
+    SAST and DAST reports exactly.
+    """
+    import html as _html
+    from collections import Counter
+
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.lib.units import mm
+    from reportlab.platypus import (
+        CondPageBreak, HRFlowable, PageBreak, Paragraph, SimpleDocTemplate,
+        Spacer, Table, TableStyle,
+    )
+    from sast.reporting.pdf_report import (
+        ACCENT, BOTTOM, CW, GRAY_BG, GRAY_LINE, MARGIN, NAVY,
+        SEV_COLORS, SEV_TEXT, TOP, ColoredHeader, CoverPage, KpiBox,
+        NumberedCanvas, SastReportGenerator, _display_sev, _styles,
+    )
+    from shared.reporting.charts import SeverityBarChart
+
+    esc = _html.escape
+    s = _styles()
+    counts = payload["counts"]
+    target = str(payload.get("target") or "")
+    title = "Combined SAST + DAST Security Report"
+
+    doc = SimpleDocTemplate(
+        str(path), pagesize=A4, leftMargin=MARGIN, rightMargin=MARGIN,
+        topMargin=TOP, bottomMargin=BOTTOM, title=title, author="Fusen",
+    )
+    story = []
+
+    # --- Cover (same CoverPage flowable as SAST report) ---
+    cover_counts = {
+        "total": counts["combined"],
+        "raw": counts["sast"] + counts["dast"],
+        "filtered": 0,
+        "true_positive": combined.verdict_counts.get(
+            "TRUE_POSITIVE", 0),
+        "false_positive": combined.verdict_counts.get(
+            "FALSE_POSITIVE", 0),
+        "uncertain": combined.verdict_counts.get("UNCERTAIN", 0),
+    }
+    story.append(CoverPage(
+        combined, target[:60], cover_counts,
+        title_lines=["Combined SAST + DAST", "Security Report"],
+        subtitle="Source code and live application analysis, "
+                 "correlated with proof",
+    ))
+    story.append(PageBreak())
+
+    # --- Table of contents (same style as SAST/DAST) ---
+    story.append(ColoredHeader("Table of Contents"))
+    story.append(Spacer(1, 20))
+    for entry in ("1. Executive Summary",
+                  "2. Correlations (code flaw -> exploiting request)",
+                  "3. SAST Detailed Findings",
+                  "4. DAST Detailed Findings"):
+        story.append(Paragraph(entry, s["TOCEntry"]))
+        story.append(HRFlowable(
+            width="100%", thickness=0.4, color=GRAY_LINE,
+            spaceBefore=2, spaceAfter=8))
+    story.append(PageBreak())
+
+    # --- 1. Executive summary: KPI tiles + severity chart ---
+    story.append(ColoredHeader("1. Executive Summary"))
+    story.append(Spacer(1, 10))
+    story.append(Paragraph(
+        f"A combined static (SAST + SCA + secrets) and dynamic "
+        f"(DAST) assessment was performed against "
+        f"<b>{esc(target)}</b> on "
+        f"{esc(str(payload.get('scan_date') or ''))}. "
+        f"SAST produced {counts['sast']} finding(s) and DAST "
+        f"{counts['dast']} finding(s); correlation merged them into "
+        f"{counts['combined']} combined finding(s) with "
+        f"{counts['correlations']} correlated pair(s) linking a "
+        f"code flaw to the request that exploits it.", s["Body"]))
+    story.append(Spacer(1, 10))
+    story.append(Paragraph("Key metrics", s["H2"]))
+    story.append(Spacer(1, 4))
+    tile_w = 40 * mm
+    tiles = [
+        ("SAST findings", counts["sast"], NAVY),
+        ("DAST findings", counts["dast"], ACCENT),
+        ("Correlations", counts["correlations"],
+         SEV_COLORS["HIGH"]),
+        ("Combined", counts["combined"], SEV_COLORS["MEDIUM"]),
+    ]
+    row = Table([[KpiBox(l, v, c, tile_w) for l, v, c in tiles]],
+                colWidths=[tile_w] * 4)
+    row.setStyle(TableStyle([
+        ("LEFTPADDING", (0, 0), (-1, -1), 3),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 3),
+        ("TOPPADDING", (0, 0), (-1, -1), 0),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+    ]))
+    story.append(row)
+    story.append(Spacer(1, 14))
+    story.append(Paragraph("Severity distribution", s["H2"]))
+    sev_counts = Counter(
+        (f.get("severity") or "UNKNOWN").upper()
+        for f in payload["sast_findings"] + payload["dast_findings"])
+    story.append(Spacer(1, 4))
+    story.append(SeverityBarChart(
+        dict(sev_counts), width=CW - 20, bar_height=14, gap=6))
+    story.append(Spacer(1, 6))
+    table_data = [["Severity", "Count"]]
+    for sev in ("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"):
+        table_data.append(
+            [_display_sev(sev), str(sev_counts.get(sev, 0))])
+    tbl = Table(table_data, colWidths=[80, 60])
+    tbl.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), NAVY),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+        ("FONTSIZE", (0, 0), (-1, -1), 9),
+        ("GRID", (0, 0), (-1, -1), 0.3, GRAY_LINE),
+        ("ALIGN", (1, 0), (1, -1), "CENTER"),
+    ]))
+    story.append(tbl)
+    story.append(PageBreak())
+
+    # --- 2. Correlations with proof (severity badge headers) ---
+    story.append(ColoredHeader(
+        "2. Correlations (code flaw -> exploiting request)"))
+    story.append(Spacer(1, 8))
+    correlations = payload.get("correlations") or []
+    if not correlations:
+        story.append(Paragraph(
+            "No correlations were identified in this scan. "
+            "SAST and DAST findings are listed separately below.",
+            s["Body"]))
+    for i, corr in enumerate(correlations, 1):
+        if i > 1:
+            story.append(CondPageBreak(260))
+        sev = str(corr.get("combined_severity")
+                  or "UNKNOWN").upper()
+        sev_color = SEV_COLORS.get(sev, SEV_COLORS["UNKNOWN"])
+        sev_text = SEV_TEXT.get(sev, colors.white)
+        story.append(HRFlowable(
+            width="100%", thickness=3, color=sev_color,
+            spaceBefore=0, spaceAfter=8))
+        header = Table(
+            [[Paragraph(
+                f"<b>CORR #{i}</b> <font size='8' color='#cbd5e1'>"
+                f"{esc(str(corr.get('combined_title') or ''))}</font>",
+                ParagraphStyle(
+                    f"ch{i}", fontName="Helvetica-Bold", fontSize=11,
+                    textColor=colors.white)),
+              Paragraph(
+                  f"<b>{_display_sev(sev).upper()}</b>",
+                  ParagraphStyle(
+                      f"cs{i}", fontName="Helvetica-Bold",
+                      fontSize=10, textColor=sev_text, alignment=2))]],
+            colWidths=[CW - 90, 90])
+        header.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (0, 0), NAVY),
+            ("BACKGROUND", (1, 0), (1, 0), sev_color),
+            ("LEFTPADDING", (0, 0), (-1, -1), 10),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 10),
+            ("TOPPADDING", (0, 0), (-1, -1), 9),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 9),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ]))
+        story.append(header)
+        story.append(Spacer(1, 8))
+        if corr.get("combined_description"):
+            story.append(Paragraph(
+                esc(str(corr["combined_description"]))[:2000],
+                s["Body"]))
+        for p in corr.get("proof") or []:
+            loc = p.get("file_path") or p.get("url") or ""
+            if p.get("start_line"):
+                loc = f"{loc}:{p['start_line']}"
+            story.append(Paragraph(
+                f"<b>{esc(str(p.get('source') or ''))} proof:</b> "
+                f"{esc(str(p.get('rule_id') or ''))} at "
+                f"{esc(str(loc))}", s["Small"]))
+            if p.get("payload"):
+                story.append(Paragraph(
+                    f"<b>Payload:</b> "
+                    f"{esc(str(p['payload']))[:500]}", s["Small"]))
+            if p.get("evidence"):
+                story.append(Paragraph(
+                    esc(str(p["evidence"]))[:1000], s["Code"]))
+        story.append(Spacer(1, 10))
+
+    # --- 3. SAST detailed findings (SAST generator rendering) ---
+    story.append(PageBreak())
+    story.append(ColoredHeader("3. SAST Detailed Findings"))
+    story.append(Spacer(1, 8))
+    if sast_summary is not None and sast_summary.findings:
+        gen = SastReportGenerator(
+            sast_summary, include_false_positives=True)
+        for i, f in enumerate(gen._sorted_findings(), 1):
+            if i > 1:
+                story.append(CondPageBreak(300))
+            story.extend(gen._render_finding(i, f))
+    else:
+        story.append(Paragraph(
+            "No SAST findings to report.", s["Body"]))
+
+    # --- 4. DAST detailed findings (DAST generator rendering) ---
+    story.append(PageBreak())
+    story.append(ColoredHeader("4. DAST Detailed Findings"))
+    story.append(Spacer(1, 8))
+    if dast_summary is not None and dast_summary.findings:
+        from dast.reporting.pdf_report import DastReportGenerator
+        gen = DastReportGenerator(dast_summary)
+        for i, f in enumerate(gen._sorted_findings(), 1):
+            if i > 1:
+                story.append(CondPageBreak(300))
+            story.extend(gen._render(i, f))
+    else:
+        story.append(Paragraph(
+            "No DAST findings to report.", s["Body"]))
+
+    doc.build(story, canvasmaker=lambda *a, **kw: NumberedCanvas(
+        *a, target=target[:60], title=title, **kw))
+    return path
+
+
+def _combined_html(payload):
+    """Combined HTML in the DAST HTML report's dark styling."""
+    import html as _html
+    esc = _html.escape
+    counts = payload["counts"]
+    parts = [
+        "<!DOCTYPE html><html><head><meta charset=\"UTF-8\">",
+        "<title>Combined SAST + DAST Security Report</title>",
+        "<style>",
+        "body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',"
+        "sans-serif;background:#0a0e17;color:#e0e7f0;padding:40px 20px;"
+        "line-height:1.6}",
+        ".container{max-width:1300px;margin:0 auto;background:#111827;"
+        "border-radius:16px;padding:40px;border:1px solid #1e293b}",
+        "h1{font-size:2.2em;background:linear-gradient(135deg,#60a5fa,"
+        "#a78bfa);-webkit-background-clip:text;"
+        "-webkit-text-fill-color:transparent}",
+        "h2{color:#60a5fa;font-size:1.6em;margin:30px 0 15px;"
+        "border-bottom:2px solid #1e293b;padding-bottom:10px}",
+        ".badge{display:inline-block;padding:2px 12px;"
+        "border-radius:20px;font-size:0.7em;font-weight:600;"
+        "text-transform:uppercase}",
+        ".Critical{background:#ef4444;color:white}",
+        ".High{background:#f59e0b;color:black}",
+        ".Medium{background:#eab308;color:black}",
+        ".Low{background:#22c55e;color:black}",
+        ".Info{background:#3b82f6;color:white}",
+        ".card{background:#1e293b;border-radius:12px;padding:20px;"
+        "margin:20px 0;border-left:4px solid #60a5fa}",
+        "</style></head><body><div class=\"container\">",
+        "<h1>Combined SAST + DAST Security Report</h1>",
+        f"<p><b>Target:</b> {esc(str(payload.get('target') or ''))} | "
+        f"<b>Date:</b> {esc(str(payload.get('scan_date') or ''))}</p>",
+        f"<p>SAST findings: {counts['sast']} | DAST findings: "
+        f"{counts['dast']} | Correlations: {counts['correlations']} "
+        f"| Combined: {counts['combined']}</p>",
+        "<h2>Correlations (code flaw &rarr; exploiting request)</h2>",
+    ]
+    correlations = payload.get("correlations") or []
+    if not correlations:
+        parts.append("<p>No correlations were identified.</p>")
+    for corr in correlations:
+        sev = str(corr.get("combined_severity") or "Info")
+        parts.append(
+            f"<div class='card'><h3>"
+            f"{esc(str(corr.get('combined_title') or ''))} "
+            f"<span class='badge {esc(sev.capitalize())}'>"
+            f"{esc(sev)}</span></h3>"
+            f"<p>{esc(str(corr.get('combined_description') or ''))}</p>")
+        for p in corr.get("proof") or []:
+            loc = p.get("file_path") or p.get("url") or ""
+            if p.get("start_line"):
+                loc = f"{loc}:{p['start_line']}"
+            parts.append(
+                f"<p style='color:#94a3b8;font-size:0.85em;'>"
+                f"<b>{esc(str(p.get('source') or ''))} proof:</b> "
+                f"{esc(str(p.get('rule_id') or ''))} at "
+                f"{esc(str(loc))}</p>")
+            if p.get("payload"):
+                parts.append(
+                    f"<p style='color:#a78bfa;font-family:monospace;'>"
+                    f"Payload: {esc(str(p['payload']))}</p>")
+            if p.get("evidence"):
+                parts.append(
+                    f"<div style='background:#0f172a;padding:10px;"
+                    f"border-radius:6px;'>"
+                    f"{esc(str(p['evidence'])[:1000])}</div>")
+        parts.append("</div>")
+    for heading, key in (("SAST Findings", "sast_findings"),
+                         ("DAST Findings", "dast_findings")):
+        parts.append(f"<h2>{heading}</h2>")
+        if not payload[key]:
+            parts.append("<p>No findings.</p>")
+        for f in payload[key]:
+            sev = str(f.get("severity") or "Info")
+            loc = f.get("file_path") or f.get("url") or ""
+            if f.get("start_line"):
+                loc = f"{loc}:{f['start_line']}"
+            parts.append(
+                f"<div class='card'><h3>{esc(str(f.get('rule_id') or ''))} "
+                f"<span class='badge {esc(sev.capitalize())}'>"
+                f"{esc(sev)}</span></h3>"
+                f"<p>{esc(str(f.get('description') or '')[:1000])}</p>"
+                f"<p style='color:#60a5fa;word-break:break-all;'>"
+                f"{esc(str(loc))}</p></div>")
+    parts.append("</div></body></html>")
+    return "".join(parts)
+
+
+def _write_combined_reports(args, combined, sast_summary, dast_summary):
+    """Write ONE combined report per requested format. Returns paths."""
+    import json as _json
+
+    formats = set(getattr(args, "format", None) or set())
+    if not formats:
+        formats = set(getattr(args, "report_format", None) or {"pdf"})
+        if getattr(args, "sarif", False):
+            formats.add("sarif")
+    formats &= {"pdf", "json", "sarif", "html"}
+    if not formats:
+        formats = {"pdf"}
+
+    base = Path(args.output) if getattr(args, "output", None) else \
+        Path("./reports/combined_report")
+    if base.suffix.lower() in {".pdf", ".json", ".sarif", ".html"}:
+        base = base.with_suffix("")
+    base.parent.mkdir(parents=True, exist_ok=True)
+    payload = _combined_payload(combined, sast_summary, dast_summary)
+    written = []
+
+    if "json" in formats:
+        path = base.with_suffix(".json")
+        path.write_text(_json.dumps(payload, indent=2,
+                                     ensure_ascii=False),
+                        encoding="utf-8")
+        written.append(path)
+    if "sarif" in formats:
+        path = base.with_suffix(".sarif")
+        from sast.reporting.sarif_report import write_sarif
+        write_sarif(combined, str(path))
+        written.append(path)
+    if "html" in formats:
+        path = base.with_suffix(".html")
+        path.write_text(_combined_html(payload), encoding="utf-8")
+        written.append(path)
+    if "pdf" in formats:
+        path = base.with_suffix(".pdf")
+        _combined_pdf(path, payload, combined, sast_summary,
+                      dast_summary)
+        written.append(path)
+    return written
+
+
+
 async def run_all(
     args,
     sast_cfg,
@@ -869,6 +1274,7 @@ async def run_all(
     sast_summary = sast_orch.run(
         target=args.target,
         output_pdf=None,
+        write_pdf=False,  # single combined report only
         write_json=False,
         write_sarif=bool(getattr(args, "sarif", False)),
         write_baseline_path=getattr(args, "write_baseline", None),
@@ -879,7 +1285,7 @@ async def run_all(
     if not dast_target.startswith(("http://", "https://")):
         console.print(
             "[yellow]Target is not a URL and --dast-url not set; "
-            "skipping DAST in 'all' mode.[/yellow]"
+            "skipping DAST in 'combine' mode.[/yellow]"
         )
         dast_summary = None
     else:
@@ -895,26 +1301,28 @@ async def run_all(
             target_url=dast_target,
             scan_type=args.scan_type,
             output_pdf=None,
-            write_html="html" in formats,
-            write_json="json" in formats,
-            write_pdf="pdf" in formats,
+            write_html=False,
+            write_json=False,
+            write_pdf=False,
         )
 
     console.print("[bold]Phase 3: Correlation[/bold]")
     correlator = Correlator(llm_client=dast_client or sast_client)
     combined = correlator.correlate(sast_summary, dast_summary)
 
-    out = Path(args.output or "./reports/combined_report.json")
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text("# Fusen configuration\nsast:\n  profile: normal\ndast:\n  profile: normal\nfail_on: high\n", encoding="utf-8")
+    report_paths = _write_combined_reports(
+        args, combined, sast_summary, dast_summary)
+    out = report_paths[0] if report_paths else Path(
+        "./reports/combined_report")
 
     console.print(Panel.fit(
         f"[bold]SAST findings:[/bold] {len(sast_summary.findings)}\n"
         f"[bold]DAST findings:[/bold] "
         f"{len(dast_summary.findings) if dast_summary else 0}\n"
         f"[bold]Combined:[/bold] {combined.total_findings}\n"
-        f"[bold]Output:[/bold] {out}",
-        title="Combined Complete",
+        f"[bold]Output:[/bold] "
+        + ", ".join(str(p) for p in report_paths),
+        title="Combine Complete",
         border_style="green",
     ))
 
@@ -1082,11 +1490,17 @@ def run_api_mode(args) -> int:
             resp = client.post(
                 "/scans/image",
                 json={
-                    "image_ref": image_target,
+                    "image_ref": args.target,
                     "repo_name": args.repo_name,
                     **extra,
                 },
             )
+        elif args.mode != "combine":
+            console.print(
+                f"[red]Mode '{args.mode}' is not supported with "
+                "--server/--api-key.[/red]"
+            )
+            return EXIT_USAGE
         else:
             target_url = getattr(args, "dast_url", None) or args.target
             filename, data = _zip_target(".")
@@ -1329,7 +1743,7 @@ def record_login(args) -> int:
     return EXIT_OK
 
 
-def main() -> int:
+def _main_impl() -> int:
     parser = build_parser()
     args = parser.parse_args()
     setup_logging(args.verbose)
@@ -1355,14 +1769,27 @@ def main() -> int:
         args.no_sast = True
         args.no_sca = True
 
-    args.repo_name = (args.repo_name or "").strip()
-    if args.mode == "sast" and not args.repo_name:
+    if args.server and args.mode in ("dast-bulk", "iac"):
         console.print(
-            "[red]--repo-name is required for SAST (or set "
-            "FUSEN_REPO_NAME). It groups scans and findings in the "
-            "dashboard.[/red]"
+            "[red]'fusen "
+            + ("dast bulk" if args.mode == "dast-bulk" else args.mode)
+            + "' is local-only and does not support "
+            "--server/--api-key. Run it without --server, or submit "
+            "targets one by one with 'fusen dast <url> --server ...'.[/red]"
         )
         return EXIT_USAGE
+    if args.mode in ("sast", "sca", "secrets", "combine", "iac") \
+            and args.target and not Path(args.target).exists():
+        console.print(f"[red]Target not found:[/red] {args.target}")
+        return EXIT_USAGE
+    if args.mode == "dast-bulk" and not Path(args.targets_file).exists():
+        console.print(
+            f"[red]Targets file not found:[/red] {args.targets_file}"
+        )
+        return EXIT_USAGE
+    args.repo_name = (args.repo_name or "").strip()
+    if args.mode in ("sast", "sca", "secrets", "combine") and not args.repo_name:
+        args.repo_name = pathlib.Path(args.target).resolve().name or "scan"
     if not args.repo_name:
         args.repo_name = _derive_repo_name(args)
         console.print(
@@ -1501,6 +1928,15 @@ def main() -> int:
     return asyncio.run(run_all(
         args, sast_cfg, dast_cfg, sast_client, dast_client,
     ))
+
+
+
+def main() -> int:
+    try:
+        return _main_impl()
+    except KeyboardInterrupt:
+        print("\nInterrupted.", file=sys.stderr)
+        return 130
 
 
 if __name__ == "__main__":

@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from pathlib import Path
 from typing import Dict, List, Tuple
 from urllib.parse import urljoin
@@ -79,6 +80,8 @@ _BROWSER_HEADERS = {
 # Default baked-in path for the Retire.js DB. Present in every
 # worker image. Overridable via ``client_libraries.retire_db_path``.
 _BAKED_RETIRE_DB = "/app/data/retire_db.json"
+# Where `fusen update-data` writes on a laptop (no /app).
+_USER_RETIRE_DB = Path.home() / ".cache" / "fusen" / "retire_db.json"
 
 
 class _ScriptExtractor:
@@ -182,10 +185,17 @@ class ClientLibraryCheck:
                 self.config, "client_library_retire_db_path", "",
             ) or "").strip()
 
+            env_path = os.environ.get(
+                "FUSEN_RETIRE_DB_PATH", ""
+            ).strip()
             if explicit:
                 cache_path = explicit
+            elif env_path:
+                cache_path = env_path
             elif Path(_BAKED_RETIRE_DB).exists():
                 cache_path = _BAKED_RETIRE_DB
+            elif _USER_RETIRE_DB.exists():
+                cache_path = str(_USER_RETIRE_DB)
             else:
                 cache_dir = getattr(
                     self.config, "client_library_cache_dir",

@@ -31,11 +31,35 @@ from cloud.settings import get_settings
 
 logger = logging.getLogger("data_refresh")
 
-TRIVY_CACHE_DIR = Path(
-    os.environ.get("TRIVY_CACHE_DIR", "/var/lib/trivy")
+def _default_data_path(env_name: str, docker_path: str, user_path) -> Path:
+    """Env override, else the Docker path when writable, else user cache.
+
+    ``fusen update-data`` runs on a laptop where /app and /var/lib are
+    not writable; the data-refresh container runs as root with those
+    paths on shared volumes. Same code must serve both.
+    """
+    override = os.environ.get(env_name, "").strip()
+    if override:
+        return Path(override)
+    docker = Path(docker_path)
+    for candidate in (docker, *docker.parents):
+        if candidate.exists():
+            if os.access(candidate, os.W_OK):
+                return docker
+            break
+    return Path(user_path).expanduser()
+
+
+_USER_CACHE = Path.home() / ".cache" / "fusen"
+# Trivy fallback must be ~/.cache/trivy (Trivy's own default): the
+# scan runner passes no --cache-dir, so a DB refreshed anywhere else
+# would never be read by CLI scans.
+TRIVY_CACHE_DIR = _default_data_path(
+    "TRIVY_CACHE_DIR", "/var/lib/trivy", Path.home() / ".cache" / "trivy"
 )
-RETIRE_DB_PATH = Path(
-    os.environ.get("FUSEN_RETIRE_DB_PATH", "/app/data/retire_db.json")
+RETIRE_DB_PATH = _default_data_path(
+    "FUSEN_RETIRE_DB_PATH", "/app/data/retire_db.json",
+    _USER_CACHE / "retire_db.json",
 )
 RETIRE_DB_URL = (
     "https://raw.githubusercontent.com/RetireJS/retire.js/master/"
@@ -45,11 +69,10 @@ RETIRE_DB_URL = (
 # Written after every refresh cycle, on the shared scanner_data volume
 # (/app/data in both worker and data-refresh), so a restarted
 # data-refresh container knows when data was last refreshed.
-STATE_PATH = Path(
-    os.environ.get(
-        "FUSEN_DATA_REFRESH_STATE_PATH",
-        "/app/data/.data-refresh-state.json",
-    )
+STATE_PATH = _default_data_path(
+    "FUSEN_DATA_REFRESH_STATE_PATH",
+    "/app/data/.data-refresh-state.json",
+    _USER_CACHE / ".data-refresh-state.json",
 )
 def _run_cmd(cmd: list[str], timeout: int = 900) -> tuple[bool, str]:
     """Run a command synchronously (called via asyncio.to_thread)."""
@@ -85,7 +108,7 @@ async def refresh_trivy() -> tuple[bool, str]:
         ok, out = await asyncio.to_thread(
             _run_cmd,
             [
-                "trivy", "--cache-dir", str(TRIVY_CACHE_DIR),
+                "trivy", "image", "--cache-dir", str(TRIVY_CACHE_DIR),
                 flag, "--quiet",
             ],
             1200,

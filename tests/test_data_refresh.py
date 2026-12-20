@@ -80,3 +80,29 @@ def test_startup_refresh_due_logic(tmp_path, monkeypatch):
     # Opt-out wins over everything.
     monkeypatch.setenv("SCANNER_DATA_REFRESH_ON_STARTUP", "false")
     assert dr._startup_refresh_due(now) is False
+
+
+def test_default_data_path_env_override_wins(tmp_path, monkeypatch):
+    import cloud.worker.data_refresh as dr
+    monkeypatch.setenv("FUSEN_TEST_PATH", str(tmp_path / "x"))
+    assert dr._default_data_path(
+        "FUSEN_TEST_PATH", "/app/data/x", tmp_path / "y"
+    ) == tmp_path / "x"
+
+
+def test_default_data_path_unwritable_docker_falls_back(tmp_path, monkeypatch):
+    import cloud.worker.data_refresh as dr
+    monkeypatch.delenv("FUSEN_TEST_PATH", raising=False)
+    # /proc exists but is never writable.
+    assert dr._default_data_path(
+        "FUSEN_TEST_PATH", "/proc/fusen/x", tmp_path / "y"
+    ) == tmp_path / "y"
+
+
+def test_default_data_path_writable_docker_kept(tmp_path, monkeypatch):
+    import cloud.worker.data_refresh as dr
+    monkeypatch.delenv("FUSEN_TEST_PATH", raising=False)
+    docker = tmp_path / "data" / "x"
+    assert dr._default_data_path(
+        "FUSEN_TEST_PATH", str(docker), tmp_path / "y"
+    ) == docker

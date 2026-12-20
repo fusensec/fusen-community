@@ -35,6 +35,7 @@ from cloud.worker.progress import DbProgressReporter, set_progress
 from core.exceptions import TargetUnreachable
 from shared.cwe_references import references_for_cwes
 from shared.severity import reconcile_severity
+from shared.rescan_matching import finding_key as _finding_key, match_rescan as _match_rescan
 
 logger = logging.getLogger(__name__)
 
@@ -585,51 +586,6 @@ async def _get_scan(db: AsyncSession, scan_id: str) -> Scan | None:
     except Exception:
         return None
     return (await db.execute(select(Scan).where(Scan.id == uid))).scalar_one_or_none()
-
-
-def _finding_key(f) -> tuple:
-    """Stable identity for matching a finding across two scans.
-
-    Deliberately excludes start_line: fixing one issue shifts the
-    lines below it, and a persisting finding must not show up as
-    both New and Fixed just because it moved. Duplicate findings
-    with the same key (same rule, same file) are distinguished by
-    count via multiset matching in _match_rescan, not by line.
-    """
-    source = str(getattr(f, "source", "") or "").upper()
-    rule = str(getattr(f, "rule_id", "") or "")
-    if source == "DAST":
-        return (
-            source, rule,
-            str(getattr(f, "url", "") or ""),
-            str(getattr(f, "field_name", "") or ""),
-        )
-    path = str(getattr(f, "file_path", "") or "").replace("\\", "/")
-    while path.startswith("./"):
-        path = path[2:]
-    return (source, rule, path)
-
-
-def _match_rescan(current_rows, previous_rows) -> tuple[int, list]:
-    """Multiset-match current findings against previous OPEN findings.
-
-    Returns (new_count, fixed_rows). Each previous finding consumes
-    at most one current finding with the same key, so if a file had
-    two same-rule findings and one was fixed, exactly one previous
-    row is reported fixed and the other persists. Line numbers are
-    ignored (see _finding_key).
-    """
-    from collections import Counter
-
-    remaining = Counter(_finding_key(f) for f in current_rows)
-    fixed_rows = []
-    for f in previous_rows:
-        key = _finding_key(f)
-        if remaining[key] > 0:
-            remaining[key] -= 1
-        else:
-            fixed_rows.append(f)
-    return sum(remaining.values()), fixed_rows
 
 
 async def _reconcile_with_previous(db, scan, summary) -> tuple[int, int]:

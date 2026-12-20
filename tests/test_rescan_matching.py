@@ -1,13 +1,14 @@
-import sys, types
-for _m in ("redis","rq"):
-    sys.modules.setdefault(_m, types.ModuleType(_m))
-"""Rescan/baseline matching must ignore line shifts, count duplicates."""
+"""Rescan/baseline matching must ignore line shifts, count duplicates.
+
+Imports shared.rescan_matching directly: no rq/redis/sqlalchemy, so
+this collects in CI where the worker queue deps are absent.
+"""
 from collections import Counter
 from types import SimpleNamespace
 
-from cloud.worker.runner import _finding_key, _match_rescan
 from core.models import Finding
 from sast.baseline import apply_baseline, fingerprint
+from shared.rescan_matching import finding_key, match_rescan
 
 
 def row(rule="rule-a", path="app.py", line=10, source="SAST", **kw):
@@ -19,16 +20,16 @@ def row(rule="rule-a", path="app.py", line=10, source="SAST", **kw):
 
 def test_line_shift_is_persisting_not_new_and_fixed():
     prev = [row(line=24), row(rule="rule-b", line=26)]
-    curr = [row(line=25), row(rule="rule-b", line=27)]  # shifted +1
-    new, fixed = _match_rescan(curr, prev)
+    curr = [row(line=25), row(rule="rule-b", line=27)]
+    new, fixed = match_rescan(curr, prev)
     assert new == 0
     assert fixed == []
 
 
 def test_duplicate_same_rule_one_fixed_one_persists():
-    prev = [row(line=10), row(line=20)]       # 2x same rule/file
-    curr = [row(line=15)]                     # one fixed, one moved
-    new, fixed = _match_rescan(curr, prev)
+    prev = [row(line=10), row(line=20)]
+    curr = [row(line=15)]
+    new, fixed = match_rescan(curr, prev)
     assert new == 0
     assert len(fixed) == 1
 
@@ -36,7 +37,7 @@ def test_duplicate_same_rule_one_fixed_one_persists():
 def test_duplicate_same_rule_one_added_is_new():
     prev = [row(line=10)]
     curr = [row(line=10), row(line=30)]
-    new, fixed = _match_rescan(curr, prev)
+    new, fixed = match_rescan(curr, prev)
     assert new == 1
     assert fixed == []
 
@@ -44,14 +45,14 @@ def test_duplicate_same_rule_one_added_is_new():
 def test_fixed_and_new():
     prev = [row(rule="old"), row(rule="keep", line=5)]
     curr = [row(rule="keep", line=99), row(rule="brand-new")]
-    new, fixed = _match_rescan(curr, prev)
+    new, fixed = match_rescan(curr, prev)
     assert new == 1
     assert [f.rule_id for f in fixed] == ["old"]
 
 
 def test_key_excludes_line_and_normalizes_path():
-    assert _finding_key(row(line=1)) == _finding_key(row(line=999))
-    assert _finding_key(row(path="./app.py")) == _finding_key(row(path="app.py"))
+    assert finding_key(row(line=1)) == finding_key(row(line=999))
+    assert finding_key(row(path="./app.py")) == finding_key(row(path="app.py"))
 
 
 def _finding(line):
@@ -71,8 +72,6 @@ def test_baseline_ignores_line_shift():
 
 
 def test_baseline_counts_duplicates():
-    # Baseline accepted ONE occurrence; a second identical finding
-    # is new, not silently suppressed.
     base = Counter({fingerprint(_finding(10)): 1})
     new, suppressed = apply_baseline([_finding(10), _finding(20)], base)
     assert len(suppressed) == 1

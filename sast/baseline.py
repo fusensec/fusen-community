@@ -18,7 +18,8 @@ import hashlib
 import json
 import logging
 from pathlib import Path
-from typing import List, Optional, Set
+from collections import Counter
+from typing import List, Optional, Set, Union
 
 from core.models import Finding, ScanSummary
 
@@ -48,25 +49,28 @@ def fingerprint(f: Finding) -> str:
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:24]
 
 
-def load_baseline(path: Path) -> Set[str]:
-    """Read fingerprints from a baseline file.
+def load_baseline(path: Path) -> Counter:
+    """Read fingerprint counts from a baseline file.
+
+    Counts matter: if the baseline accepted one occurrence of a
+    duplicated finding, a second identical finding is new.
 
     Accepts the JSON shape written by ``write_baseline`` or a SARIF
     file. Any other format logs a warning and returns an empty set.
     """
     if not path.exists():
-        return set()
+        return Counter()
 
     raw = path.read_text(encoding="utf-8")
     try:
         data = json.loads(raw)
     except json.JSONDecodeError:
         logger.warning("Baseline %s is not valid JSON", path)
-        return set()
+        return Counter()
 
     # Our own export format
     if isinstance(data, dict) and "findings" in data:
-        out: Set[str] = set()
+        out: Counter = Counter()
         for entry in data["findings"]:
             if not isinstance(entry, dict):
                 continue
@@ -77,26 +81,26 @@ def load_baseline(path: Path) -> Set[str]:
                         setattr(f, k, v)
                     except Exception:
                         pass
-            out.add(fingerprint(f))
+            out[fingerprint(f)] += 1
         return out
 
     # SARIF
     if isinstance(data, dict) and "runs" in data:
-        out = set()
+        out = Counter()
         for run in data.get("runs", []):
             for result in run.get("results", []):
                 pf = result.get("partialFingerprints") or {}
                 fp = pf.get("primaryLocationLineHash")
                 if fp:
-                    out.add(fp)
+                    out[fp] += 1
         return out
 
-    return set()
+    return Counter()
 
 
 def apply_baseline(
     findings: List[Finding],
-    baseline: Set[str],
+    baseline: Union[Counter, Set[str]],
 ) -> tuple[List[Finding], List[Finding]]:
     if not baseline:
         return findings, []
@@ -104,8 +108,13 @@ def apply_baseline(
     new: List[Finding] = []
     suppressed: List[Finding] = []
 
+    # Multiset: each baseline occurrence suppresses at most one
+    # finding, so an extra duplicate is reported as new.
+    remaining = Counter(baseline)
     for f in findings:
-        if fingerprint(f) in baseline:
+        fp = fingerprint(f)
+        if remaining[fp] > 0:
+            remaining[fp] -= 1
             f.filter_reason = "baseline"
             suppressed.append(f)
         else:

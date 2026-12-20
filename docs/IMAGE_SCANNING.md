@@ -37,3 +37,5 @@ submit. The scan appears in the normal scan list with engine `IMAGE`.
 ```bash
 python3 -m pytest tests/test_image_scanning.py -q
 ```
+
+GUI/API image scans are asynchronous: submitting only queues the scan and opens its detail page; the worker pulls the image and runs Trivy. A submit timeout means the queue could not be reached, not that the scan is running in the request.

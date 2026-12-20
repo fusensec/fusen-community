@@ -69,6 +69,13 @@ export function extractError(err: unknown, fallback = "Request failed"): string 
   }
 
   // --- 3. Axios / network -----------------------------------------
+  if (e?.code === "ECONNABORTED" || /timeout/i.test(e?.message || "")) {
+    return "The server took too long to respond. The scan may still " +
+      "have been queued — check the scans list before retrying.";
+  }
+  if (!e?.response) {
+    return "Cannot reach the server. Check your connection and try again.";
+  }
   if (e?.message) return e.message;
   return fallback;
 }
@@ -252,15 +259,31 @@ export async function uploadScan(
   });
   return r.data as Scan;
 }
+const _imageIdempotency = new Map<string, string>();
 export async function imageScan(
   imageRef: string, scanConfig?: ScanConfigPayload, repoName?: string,
   orgId?: string,
 ) {
+  // Submit only queues the scan (pull + Trivy run in the worker);
+  // 60s covers a slow queue, not the scan itself. The idempotency
+  // key survives a timeout+retry so the backend returns the same
+  // scan instead of creating a duplicate; cleared on success so an
+  // intentional re-scan gets a fresh key.
+  const cacheKey = `${imageRef}|${repoName || ""}`;
+  if (!_imageIdempotency.has(cacheKey)) {
+    _imageIdempotency.set(
+      cacheKey,
+      globalThis.crypto?.randomUUID?.() ||
+        `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+    );
+  }
   const r = await api.post("/scans/image", {
     image_ref: imageRef, repo_name: repoName || imageRef,
     org_id: orgId || undefined,
     scan_config: scanConfig || {},
-  });
+    idempotency_key: _imageIdempotency.get(cacheKey),
+  }, { timeout: 60_000 });
+  _imageIdempotency.delete(cacheKey);
   return r.data as Scan;
 }
 

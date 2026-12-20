@@ -17,7 +17,12 @@ _RESULT_TTL = 60 * 60 * 24
 
 
 def _redis() -> redis_sync.Redis:
-    return redis_sync.from_url(get_settings().redis_url)
+    return redis_sync.from_url(
+        get_settings().redis_url,
+        socket_connect_timeout=5,
+        socket_timeout=5,
+        retry_on_timeout=False,
+    )
 
 
 def _queue() -> Queue:

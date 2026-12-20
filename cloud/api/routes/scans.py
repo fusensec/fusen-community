@@ -1,6 +1,7 @@
 """Scan submission, listing, detail, cancellation, correlation."""
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from urllib.parse import urlparse
@@ -94,13 +95,18 @@ async def _enqueue_after_upload(
     the position update fails, the exception propagates so the
     caller can rollback the whole scan.
     """
-    queue_service.enqueue_scan(
-        str(scan.id),
-        scan.type.value if hasattr(scan.type, "value") else str(scan.type),
+    scan_type = (
+        scan.type.value if hasattr(scan.type, "value") else str(scan.type)
     )
-    scan.queue_position_at_submit = queue_service.queue_position(
-        str(scan.id),
+    # Sync Redis/RQ must not block the event loop or hang the submit
+    # request: run in a thread, hard-cap the wait. The scan itself
+    # (image pull + Trivy) always runs in the worker.
+    await asyncio.wait_for(
+        asyncio.to_thread(queue_service.enqueue_scan, str(scan.id), scan_type),
+        timeout=15,
     )
+    # Detail computes queue position live; submit returns now.
+    scan.queue_position_at_submit = None
     await db.commit()
 
 
@@ -192,6 +198,7 @@ async def create_upload_scan(
 
 class ImageScanIn(BaseModel):
     image_ref: str = Field(min_length=1, max_length=2048)
+    idempotency_key: str = Field(default="", max_length=128)
     scan_config: dict = Field(default_factory=dict)
     repo_name: str = Field(default="", max_length=512)
     org_id: Optional[UUID] = None
@@ -213,20 +220,38 @@ async def create_image_scan(
         ref = normalize_image_ref(payload.image_ref)
     except ValueError as e:
         raise HTTPException(400, str(e))
+    if payload.idempotency_key:
+        recent = (await db.execute(
+            select(Scan)
+            .where(Scan.user_id == user.id, Scan.source_ref == ref)
+            .order_by(Scan.created_at.desc())
+            .limit(20)
+        )).scalars().all()
+        for existing in recent:
+            if (existing.source_meta or {}).get(
+                "idempotency_key"
+            ) == payload.idempotency_key:
+                return ScanOut.model_validate(existing)
     try:
         scan = await scan_service.create_scan(
             db, user=user, scan_type="image",
             source_type="url", source_ref=ref,
-            source_meta={"image_ref": ref, "repo_name": payload.repo_name or ref},
+            source_meta={"image_ref": ref, "repo_name": payload.repo_name or ref, "idempotency_key": payload.idempotency_key},
             scan_config=seal_scan_config(payload.scan_config),
             org_id=await _resolve_org_id(db, user, payload.org_id),
         )
-        await _enqueue_after_upload(db, scan)
     except ScanError as e:
         raise HTTPException(400, str(e))
+    try:
+        await _enqueue_after_upload(db, scan)
     except Exception as e:
         logger.exception("Image scan enqueue failed: %s", e)
-        raise HTTPException(500, "Failed to queue image scan.")
+        await scan_service.rollback_scan(db, scan)
+        raise HTTPException(
+            503,
+            "Scan queue is unavailable right now. "
+            "Please try again in a moment.",
+        )
     await db.refresh(scan)
     await log_action(
         db, actor_user_id=user.id, action="scan.created",

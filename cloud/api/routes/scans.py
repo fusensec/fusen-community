@@ -51,6 +51,8 @@ _VALID_REPORT_FORMATS = (
     "json",
     "sarif",
     "sbom",
+    "combined-pdf",
+    "combined-json",
     "correlated-pdf",
     "sast-pdf",
     "dast-pdf",
@@ -83,6 +85,10 @@ def _scan_to_out(scan: Scan) -> dict:
     data["has_dast_pdf"] = bool(scan.report_dast_pdf_key)
     data["has_sast_json"] = bool(scan.report_sast_json_key)
     data["has_dast_json"] = bool(scan.report_dast_json_key)
+    _combined = str(getattr(scan.type, "value", scan.type)) == "combined"
+    data["has_combined_pdf"] = bool(_combined and scan.report_pdf_key)
+    data["has_combined_json"] = bool(_combined and scan.report_json_key)
+    data["has_sbom"] = bool(getattr(scan, "report_sbom_key", None))
     return data
 
 
@@ -697,6 +703,8 @@ async def download_report(
         "pdf": scan.report_pdf_key,
         "json": scan.report_json_key,
         "sarif": scan.report_sarif_key,
+        "combined-pdf": scan.report_pdf_key,
+        "combined-json": scan.report_json_key,
         "correlated-pdf": scan.report_correlated_pdf_key,
         "sast-pdf": scan.report_sast_pdf_key,
         "dast-pdf": scan.report_dast_pdf_key,
@@ -726,7 +734,9 @@ async def download_report(
     elif fmt.endswith("json"):
         content_type = "application/json"
         suffix = ""
-        if fmt == "sast-json":
+        if fmt == "combined-json":
+            suffix = "-combined"
+        elif fmt == "sast-json":
             suffix = "-sast"
         elif fmt == "dast-json":
             suffix = "-dast"
@@ -735,6 +745,7 @@ async def download_report(
         content_type = "application/pdf"
         suffix_map = {
             "pdf": "",
+            "combined-pdf": "-combined",
             "correlated-pdf": "-correlations",
             "sast-pdf": "-sast",
             "dast-pdf": "-dast",

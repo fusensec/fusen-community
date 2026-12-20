@@ -278,6 +278,7 @@ async def execute_scan(scan_id: str) -> None:
                             }
                             for c in corr_rows
                         ]
+                        summary.correlations = payload
                         out_pdf = (
                             work
                             / f"correlations_{str(scan.id)[:8]}.pdf"
@@ -394,6 +395,33 @@ async def execute_scan(scan_id: str) -> None:
 
             pdf_key = dast_pdf_key or sast_pdf_key or pdf_key
             json_key = dast_json_key or sast_json_key or json_key
+
+            # Combined scans: single Combined report is primary.
+            if scan.type == ScanType.COMBINED:
+                try:
+                    from shared.combined_report import (
+                        write_combined_reports,
+                    )
+                    written = write_combined_reports(
+                        summary, reports_dir)
+                    if "pdf" in written:
+                        pdf_key = report_service.upload_report(
+                            written["pdf"],
+                            f"reports/{scan.id}/combined_report.pdf",
+                        )
+                    if "json" in written:
+                        json_key = report_service.upload_report(
+                            written["json"],
+                            f"reports/{scan.id}/combined_report.json",
+                        )
+                    if "sarif" in written:
+                        sarif_key = report_service.upload_report(
+                            written["sarif"],
+                            f"reports/{scan.id}/combined_report.sarif",
+                        )
+                except Exception as e:
+                    logger.exception(
+                        "Combined report generation failed: %s", e)
 
             _comps = list(getattr(summary, "sbom_components", []) or [])
             if _comps:

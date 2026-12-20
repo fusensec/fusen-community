@@ -24,6 +24,9 @@ type ReportFmt =
   | "json"
   | "sarif"
   | "sbom"
+  | "combined-pdf"
+  | "combined-json"
+  | "sbom"
   | "correlated-pdf"
   | "sast-pdf"
   | "dast-pdf"
@@ -40,6 +43,9 @@ type DetailFinding = Awaited<ReturnType<typeof getScan>>["findings"][number] & {
 
 type DetailScan = Awaited<ReturnType<typeof getScan>> & {
   has_sarif?: boolean;
+  has_combined_pdf?: boolean;
+  has_combined_json?: boolean;
+  has_sbom?: boolean;
   has_sbom?: boolean;
   findings: DetailFinding[];
 };
@@ -131,6 +137,9 @@ export default function ScanDetail() {
   const hasDastPdf = Boolean(scan.has_dast_pdf);
   const hasSastJson = Boolean(scan.has_sast_json);
   const hasDastJson = Boolean(scan.has_dast_json);
+  const isCombined = String(scan.type).toLowerCase() === "combined";
+  const hasCombinedPdf = isCombined && (scan.has_combined_pdf ?? hasPdf);
+  const hasCombinedJson = isCombined && (scan.has_combined_json ?? hasJson);
 
   // True when the backend delivered at least one per-engine report.
   // That's the case for every scan run after the split-report
@@ -292,6 +301,30 @@ export default function ScanDetail() {
             Reports
           </h2>
 
+          {(hasCombinedPdf || hasCombinedJson) && (
+            <div className="mb-5">
+              <p className="text-xs uppercase tracking-wide text-slate-500 mb-2">
+                Combined report (SAST + DAST + correlations)
+              </p>
+              <div className="flex flex-wrap gap-3">
+                {hasCombinedPdf && (
+                  <button onClick={() =>
+                    downloadReport(scan.id, "combined-pdf", toast)}
+                    className="btn-primary">
+                    Download Combined PDF
+                  </button>
+                )}
+                {hasCombinedJson && (
+                  <button onClick={() =>
+                    downloadReport(scan.id, "combined-json", toast)}
+                    className="btn-secondary">
+                    Download Combined JSON
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
           {hasSplitReports ? (
             <div className="space-y-5">
               {(hasSastPdf || hasSastJson) && (
@@ -377,7 +410,7 @@ export default function ScanDetail() {
             // combined file. Keep the buttons working rather than
             // hiding them entirely.
             <div className="flex flex-wrap gap-3">
-              {hasPdf && (
+              {hasPdf && !isCombined && (
                 <button
                   onClick={() => downloadReport(scan.id, "pdf", toast)}
                   className="btn-primary"
@@ -385,7 +418,7 @@ export default function ScanDetail() {
                   Download report (PDF)
                 </button>
               )}
-              {hasJson && (
+              {hasJson && !isCombined && (
                 <button
                   onClick={() => downloadReport(scan.id, "json", toast)}
                   className="btn-secondary"
@@ -420,7 +453,7 @@ export default function ScanDetail() {
             </div>
           )}
 
-          {hasSarif && (
+          {(hasSarif || hasSbom) && (
             <div className="border-t border-slate-800 pt-4">
               <p className="text-xs uppercase tracking-wide text-slate-500 mb-2">
                 Machine-readable
@@ -695,7 +728,8 @@ async function downloadReport(
       ? "sarif"
       : fmt.endsWith("json") ? "json" : "pdf";
     const fallbackSuffix =
-      fmt === "correlated-pdf" ? "-correlations"
+      fmt.startsWith("combined") ? "-combined"
+      : fmt === "correlated-pdf" ? "-correlations"
       : fmt === "sast-pdf" ? "-sast"
       : fmt === "dast-pdf" ? "-dast"
       : fmt === "sast-json" ? "-sast"

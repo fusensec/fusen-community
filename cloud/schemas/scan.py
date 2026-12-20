@@ -40,6 +40,9 @@ class ScanOut(BaseModel):
     has_dast_pdf: bool = False
     has_sast_json: bool = False
     has_dast_json: bool = False
+    has_combined_pdf: bool = False
+    has_combined_json: bool = False
+    has_sbom: bool = False
 
 
 class ScanListItem(BaseModel):

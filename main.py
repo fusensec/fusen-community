@@ -204,6 +204,11 @@ def _normalize_args(parser, args):
                 "(--server + --api-key given)"
             )
         args.org_id = args.org_id or ""
+    # phase-selection-normalize
+    if args.mode == "sca":
+        args.no_sast, args.no_sca, args.no_secrets = True, False, True
+    elif args.mode == "secrets":
+        args.no_sast, args.no_sca, args.no_secrets = True, True, False
     return args
 
 

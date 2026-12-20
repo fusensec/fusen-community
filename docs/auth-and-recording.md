@@ -37,8 +37,14 @@ Chrome/Edge: `chrome://extensions` → Developer mode → Load unpacked →
 → Load Temporary Add-on → `extensions/firefox-login-recorder/manifest.json`
 (temporary; removed on restart unless signed).
 
-Record: open the login page → Start recording (the start URL is recorded
-automatically as a `navigate` step) → log in → Stop → Copy steps JSON.
+Record: open the start page → Start recording (the start URL is recorded
+automatically as a `navigate` step) → navigate to the login page and log
+in → Stop → Copy steps JSON. Every page navigation during recording is
+recorded as a deduplicated `navigate` step (link clicks record the target
+URL, not a fragile selector; clicks on plain containers are ignored), so
+starting on a home page and clicking through to the login form replays
+correctly. On Stop, the final landing `navigate` is replaced by the
+trailing `expect_url` success check.
 Password fields are recorded only as a `${env:FUSEN_PASS}` placeholder fill —
 the value itself is never recorded. Then **Clear** in the extension.
 Recording is global across tabs while on — stop it immediately after login.
@@ -70,5 +76,5 @@ loudly if it is unset; the literal placeholder is never typed.
 
 ## Recorded steps
 Types: `fill click select check press navigate wait wait_for expect_url`.
-Extension records navigate (start URL), click/fill/select/check/press,
+Extension records navigate (start URL + each navigation), click/fill/select/check/press,
 with per-keystroke fills coalesced; add wait_for manually for SSO/MFA redirects. Selectors prefer id/data-testid/name/aria-label.

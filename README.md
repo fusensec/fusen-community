@@ -29,6 +29,7 @@
 ```bash
 git clone https://github.com/fusensec/fusen-community.git
 cd fusen-community
+python3 -m venv .venv && . .venv/bin/activate
 pip install -e . && fusen setup && fusen doctor
 fusen sast ./your-project
 fusen dast https://your-app.example.com

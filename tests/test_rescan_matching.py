@@ -1,3 +1,6 @@
+import sys, types
+for _m in ("redis","rq"):
+    sys.modules.setdefault(_m, types.ModuleType(_m))
 """Rescan/baseline matching must ignore line shifts, count duplicates."""
 from collections import Counter
 from types import SimpleNamespace

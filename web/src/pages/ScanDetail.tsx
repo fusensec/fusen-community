@@ -46,7 +46,6 @@ type DetailScan = Awaited<ReturnType<typeof getScan>> & {
   has_combined_pdf?: boolean;
   has_combined_json?: boolean;
   has_sbom?: boolean;
-  has_sbom?: boolean;
   findings: DetailFinding[];
 };
 

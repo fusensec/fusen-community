@@ -108,273 +108,309 @@ def _parse_fail_severity(value: str) -> str:
     return normalized
 
 
+
+_COMMANDS = ["sast", "sca", "secrets", "dast", "all", "image", "iac",
+             "record-login", "doctor", "init", "update-data", "setup"]
+_ALIASES = {"update": "update-data", "check": "doctor"}
+_REMOVED_FLAGS = {
+    "--scan-type": "--checks",
+    "--sarif": "--format sarif",
+    "--report-format": "--format",
+    "--fail-sast-on": "--fail-on",
+    "--fail-dast-on": "--fail-on",
+    "--no-fail": "omit --fail-on",
+    "--headless": "(headless is the default)",
+    "--no-headless": "--headed",
+}
+
+class FusenArgumentParser(argparse.ArgumentParser):
+    """Parser with command aliases, bulk-DAST rewrite and typo hints."""
+
+    def parse_args(self, args=None, namespace=None):
+        argv = list(sys.argv[1:] if args is None else args)
+        if not argv:
+            self.print_help()
+            raise SystemExit(EXIT_OK)
+        for token in argv:
+            flag = token.split("=", 1)[0]
+            if flag in _REMOVED_FLAGS:
+                self.error(
+                    f"{flag} was removed; use {_REMOVED_FLAGS[flag]} instead"
+                )
+        if argv[0] in _ALIASES:
+            argv[0] = _ALIASES[argv[0]]
+        # fusen dast bulk <targets-file> -> internal dast-bulk command
+        if len(argv) >= 2 and argv[0] == "dast" and argv[1] == "bulk":
+            argv = ["dast-bulk"] + argv[2:]
+        # Legacy bulk: fusen dast --targets-file <file> [flags]
+        elif argv and argv[0] == "dast" and "--targets-file" in argv:
+            i = argv.index("--targets-file")
+            if i + 1 < len(argv):
+                argv = ["dast-bulk", argv[i + 1]] + argv[1:i] + argv[i + 2:]
+        if argv and not argv[0].startswith("-") and argv[0] not in _COMMANDS + ["dast-bulk"]:
+            import difflib
+            close = difflib.get_close_matches(argv[0], _COMMANDS, n=1)
+            hint = f" Did you mean '{close[0]}'?" if close else ""
+            self.error(f"unknown command '{argv[0]}'.{hint}")
+        parsed = super().parse_args(argv, namespace)
+        return _normalize_args(self, parsed)
+
+
+def _normalize_args(parser, args):
+    """Fill legacy attributes downstream code consumes; enforce org rules."""
+    defaults = dict(
+        target=None, sast_config=packaged_path("config/sastconfig.yaml"), dast_config=None,
+        profile="normal", output=None, format={"pdf"}, no_sast=False,
+        no_sca=False, no_secrets=False, no_custom_rules=False,
+        include_fp=False, baseline=None, write_baseline=None,
+        suppressions=None, fail_on=None, checks="all", headed=False,
+        auth_config=None, dast_url=None, dast_target=None,
+        targets_file=None, targets_resume=None, targets_fail=None,
+        skip_existing_reports=False, skip_failed=False, max_attempts=0,
+        llm_host=None, llm_model=None, llm_provider=None, no_llm=False,
+        repo_name=os.environ.get("FUSEN_REPO_NAME", ""), server="",
+        api_key="", org_id=None, verbose=False, quiet=False,
+        postman=None, postman_environment=None,
+    )
+    for key, value in defaults.items():
+        if not hasattr(args, key):
+            setattr(args, key, value)
+    if getattr(args, "dast_target", None) and not args.dast_url:
+        args.dast_url = args.dast_target
+    # --format -> legacy report_format + sarif bool
+    formats = set(args.format or {"pdf"})
+    args.sarif = "sarif" in formats
+    args.report_format = formats - {"sarif"} or {"pdf"}
+    # --fail-on -> legacy thresholds (both phases)
+    args.fail_sast_on = args.fail_on
+    args.fail_dast_on = args.fail_on
+    args.no_fail = False
+    # --checks -> internal scan_type (flag itself removed)
+    args.scan_type = args.checks
+    # headless default; --headed shows the browser
+    args.headless = False if args.headed else None
+    # API key from env when flag omitted
+    if not args.api_key:
+        args.api_key = os.environ.get("FUSEN_API_KEY", "")
+    # Org rules: Community defaults to the default org, never required.
+    # Enterprise requires --org-id only for server API scans.
+    if _EDITION == "community":
+        if not args.org_id:
+            args.org_id = "default"
+    else:
+        if args.server and args.api_key and not args.org_id:
+            parser.error(
+                "--org-id is required for Enterprise server scans "
+                "(--server + --api-key given)"
+            )
+        args.org_id = args.org_id or ""
+    return args
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = FusenArgumentParser(
         prog="fusen",
-        description="Fusen — SAST + SCA + secrets + DAST scanner",
+        description="Unified SAST + DAST scanner",
+        epilog=(
+            "Examples:\n"
+            "  fusen sast ./src --fail-on high\n"
+            "  fusen dast https://example.com --profile quick\n"
+            "  fusen dast bulk targets.txt --skip-failed\n"
+            "  fusen all ./src https://example.com\n"
+            "  fusen doctor\n"
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument(
-        "--version", action="version",
-        version=f"%(prog)s {_get_version()}",
-    )
-    parser.add_argument(
-        "mode", choices=["sast", "sca", "secrets", "dast", "all", "image", "iac",
-                 "record-login", "doctor", "init", "update-data", "setup"],
-        help="Which scan to run",
-    )
-    parser.add_argument(
-        "target",
-        nargs="?", default=None,
-        help="File/directory (SAST) or URL (DAST/ALL). "
-             "Optional when --targets-file is passed.",
-    )
+    parser.add_argument("--version", action="version",
+                        version=f"%(prog)s {_get_version()}")
+    sub = parser.add_subparsers(dest="mode", metavar="command")
 
-    # Config
-    parser.add_argument(
-        "-cs", "--sast-config", default=packaged_path("config/sastconfig.yaml"),
-    )
-    parser.add_argument(
-        "-cd", "--dast-config", default=None,
-        help="Explicit DAST YAML file. Overrides --profile.",
-    )
-    parser.add_argument(
-        "--profile", choices=("quick", "normal"),
-        default="normal",
-        help="DAST profile. Selects config/dastconfig_<profile>.yaml "
-             "(normal uses config/dastconfig.yaml). "
-             "Default: normal. An explicit --dast-config wins.",
-    )
-    parser.add_argument(
-        "-o", "--output", default=None,
-        help="Output PDF path (YAML for record-login)",
-    )
+    def common(p, *, server=True):
+        p.add_argument("-o", "--output", default=None,
+                       help="Output report path (YAML for record-login)")
+        p.add_argument("--format", default={"pdf"}, type=_parse_report_formats,
+                       metavar="FMT",
+                       help="Comma-separated: pdf,html,json,sarif or all. Default: pdf")
+        p.add_argument("--fail-on", default=None, type=_parse_fail_severity,
+                       metavar="LEVEL",
+                       help="Exit non-zero if any finding at LEVEL or higher "
+                            "(critical|high|medium|low). Omit to never fail.")
+        p.add_argument("--quiet", action="store_true")
+        p.add_argument("-v", "--verbose", action="store_true")
+        p.add_argument("--repo-name", default=os.environ.get("FUSEN_REPO_NAME", ""),
+                       help="Repository / target name (or FUSEN_REPO_NAME)")
+        if server:
+            p.add_argument("--server", default="",
+                           help="Fusen server URL; with API key, scan via API")
+            p.add_argument("--api-key", default="",
+                           help="API key (or FUSEN_API_KEY env). Requires --server")
+            p.add_argument("--org-id", default=None,
+                           help="Organisation UUID" + (
+                               " (default: default org)" if _EDITION == "community"
+                               else " (required with --server + --api-key)"))
+        return p
 
-    # Report format (DAST + ALL)
-    parser.add_argument(
-        "--report-format", "--format",
-        default="pdf",
-        type=_parse_report_formats,
-        metavar="FMT",
-        help=(
-            "Report format(s) to write for DAST. Comma-separated or "
-            "'all'. Valid: pdf, html, json. Default: pdf. "
-            "(SAST always writes PDF + JSON; see --sarif.)"
-        ),
-    )
+    def llm(p):
+        p.add_argument("--llm-host", default=None)
+        p.add_argument("--llm-model", default=None)
+        p.add_argument("--llm-provider", default=None, choices=["ollama", "openai"])
+        p.add_argument("--no-llm", action="store_true",
+                       help="Disable LLM enrichment")
+        return p
 
-    # SAST flags
-    parser.add_argument(
-        "--no-sast", action="store_true",
-        help="SAST mode: skip Semgrep phase",
-    )
-    parser.add_argument(
-        "--no-sca", action="store_true",
-        help="SAST mode: skip Trivy phase",
-    )
-    parser.add_argument(
-        "--no-secrets", action="store_true",
-        help="SAST mode: skip Gitleaks phase",
-    )
-    parser.add_argument(
-        "--no-custom-rules", action="store_true",
-        help="SAST mode: skip the built-in rule files in sast/rules/",
-    )
-    parser.add_argument(
-        "--include-fp", action="store_true",
-        help="SAST mode: include false positives in PDF",
-    )
+    def sast_flags(p):
+        p.add_argument("-cs", "--sast-config", default=packaged_path("config/sastconfig.yaml"))
+        p.add_argument("--no-sast", action="store_true", help="Skip Semgrep phase")
+        p.add_argument("--no-sca", action="store_true", help="Skip Trivy phase")
+        p.add_argument("--no-secrets", action="store_true", help="Skip Gitleaks phase")
+        p.add_argument("--no-custom-rules", action="store_true")
+        p.add_argument("--include-fp", action="store_true",
+                       help="Include false positives in PDF")
+        p.add_argument("--baseline", default=None, metavar="PATH")
+        p.add_argument("--write-baseline", default=None, metavar="PATH")
+        p.add_argument("--suppressions", default=None, metavar="PATH")
+        return p
 
-    # SAST baseline / suppressions / SARIF
-    parser.add_argument(
-        "--baseline", default=None, metavar="PATH",
-        help=(
-            "SAST: suppress findings present in this baseline file. "
-            "The file may be a prior JSON export or a SARIF report."
-        ),
-    )
-    parser.add_argument(
-        "--write-baseline", default=None, metavar="PATH",
-        help=(
-            "SAST: after the scan completes, write the current "
-            "findings as a baseline for future runs."
-        ),
-    )
-    parser.add_argument(
-        "--suppressions", default=None, metavar="PATH",
-        help=(
-            "SAST: path to a suppression YAML file. When omitted, "
-            "the scanner looks for sast-suppressions.yaml in the "
-            "target directory, then in the working directory."
-        ),
-    )
-    parser.add_argument(
-        "--sarif", action="store_true",
-        help=(
-            "SAST: write a SARIF 2.1.0 report alongside the PDF "
-            "and JSON."
-        ),
-    )
+    def dast_flags(p, *, auth=True):
+        p.add_argument("-cd", "--dast-config", default=None,
+                       help="Explicit DAST YAML; overrides --profile")
+        p.add_argument("--profile", choices=("quick", "normal"), default="normal",
+                       help="DAST profile (default: normal)")
+        p.add_argument("--checks", default="all",
+                       choices=["all", "xss", "sqli", "rce", "lfi",
+                                "ssrf", "xxe", "open_redirect"],
+                       help="Restrict injector checks (default: all)")
+        p.add_argument("--headed", action="store_true",
+                       help="Show browser (headless is the default)")
+        if auth:
+            p.add_argument("--auth-config", default=None, metavar="PATH",
+                           help="YAML describing how to authenticate")
+        
+        return p
 
-    # Fail thresholds (post-scan CI gate)
-    parser.add_argument(
-        "--fail-sast-on",
-        default=None,
-        type=_parse_fail_severity,
-        metavar="LEVEL",
-        help=(
-            "Exit non-zero if any SAST finding at LEVEL or higher "
-            "is present after the scan completes. The scan always "
-            "runs to completion and the report is always written. "
-            "FALSE_POSITIVE findings are excluded. "
-            "LEVEL: critical | high | medium | low."
-        ),
-    )
-    parser.add_argument(
-        "--fail-dast-on",
-        default=None,
-        type=_parse_fail_severity,
-        metavar="LEVEL",
-        help=(
-            "Exit non-zero if any DAST finding at LEVEL or higher "
-            "is present after the scan completes."
-        ),
-    )
-    parser.add_argument(
-        "--no-fail",
-        action="store_true",
-        help=(
-            "Run the threshold check for reporting purposes but "
-            "always exit 0."
-        ),
-    )
+    p = sub.add_parser("sast", help="SAST + SCA + secrets (all phases)")
+    p.add_argument("target", help="File/directory to scan")
+    sast_flags(p); llm(p); common(p)
 
-    parser.add_argument(
-        "--fail-on", default=None, type=_parse_fail_severity, metavar="LEVEL",
-        help="Unified CI gate: applies to SAST and DAST "
-             "(--fail-sast-on/--fail-dast-on override per scanner).",
-    )
-    parser.add_argument(
-        "--quiet", action="store_true",
-        help="Suppress banners/panels (CI logs). Errors still print.",
-    )
+    for name, help_text in (("sca", "Dependency / vulnerable-library scan only"),
+                            ("secrets", "Secret scan only")):
+        p = sub.add_parser(name, help=help_text)
+        p.add_argument("target", help="File/directory to scan")
+        p.add_argument("-cs", "--sast-config", default=packaged_path("config/sastconfig.yaml"))
+        llm(p); common(p)
 
-    # DAST flags
-    parser.add_argument(
-        "--scan-type", "--checks", dest="scan_type", default="all",
-        choices=["all", "xss", "sqli", "rce", "lfi",
-                 "ssrf", "xxe", "open_redirect"],
-    )
-    parser.add_argument(
-        "--headless", dest="headless",
-        action="store_true", default=None,
-    )
-    parser.add_argument(
-        "--no-headless", dest="headless",
-        action="store_false",
-    )
-    parser.add_argument(
-        "--auth-config",
-        default=None,
-        metavar="PATH",
-        help=(
-            "Path to a YAML file describing how to authenticate "
-            "to the DAST target."
-        ),
-    )
+    p = sub.add_parser("dast", help="DAST single target (bulk: fusen dast bulk <file>)")
+    p.add_argument("target", help="Target URL")
+    dast_flags(p); llm(p); common(p)
 
-    # Combined CLI
-    parser.add_argument(
-        "--dast-url",
-        default=None,
-        metavar="URL",
-        help="In 'all' mode, the URL to run DAST against.",
-    )
+    p = sub.add_parser("dast-bulk", help=argparse.SUPPRESS)
+    p.add_argument("targets_file", help="File with one target URL per line")
+    p.add_argument("--resume", "--targets-resume", dest="targets_resume",
+                   default=None, help="Override resume file path")
+    p.add_argument("--targets-fail", default=None,
+                   help="Override failed-targets file path")
+    p.add_argument("--skip-existing", "--skip-existing-reports",
+                   dest="skip_existing_reports", action="store_true",
+                   help="Skip targets that already have a report")
+    p.add_argument("--skip-failed", action="store_true",
+                   help="Skip targets failed in a prior run")
+    p.add_argument("--max-attempts", type=int, default=0, metavar="N",
+                   help="Retry failed target up to N times total (0 = forever)")
+    dast_flags(p, auth=False); llm(p); common(p)
 
-    # Bulk DAST
-    parser.add_argument(
-        "--targets-file",
-        default=None,
-        help="Path to a file with one target URL per line.",
-    )
-    parser.add_argument(
-        "--targets-resume",
-        default=None,
-        help="Override the resume file path.",
-    )
-    parser.add_argument(
-        "--targets-fail",
-        default=None,
-        help="Override the failed-targets file path.",
-    )
-    parser.add_argument(
-        "--skip-existing-reports",
-        action="store_true",
-        help="Skip targets that already have a report on disk.",
-    )
+    p = sub.add_parser("all", help="SAST + DAST combined")
+    p.add_argument("target", help="File/directory to scan")
+    p.add_argument("dast_target", nargs="?", default=None,
+                   help="URL to run DAST against")
+    p.add_argument("--dast-url", default=None, metavar="URL",
+                   help="URL to run DAST against (alternative to positional)")
+    sast_flags(p); dast_flags(p); llm(p); common(p)
 
-    # --- Bulk scanner failure-retry policy ---------------------
-    # Both flags are opt-in so historical behaviour (retry every
-    # failed target on every run) is preserved by default.
-    parser.add_argument(
-        "--skip-failed", action="store_true",
-        help=(
-            "Skip targets that have failed in a prior run. "
-            "By default a failed target is retried on every run."
-        ),
-    )
-    parser.add_argument(
-        "--max-attempts", type=int, default=0, metavar="N",
-        help=(
-            "Retry a failed target up to N times total, then skip. "
-            "0 (default) = retry forever. "
-            "--skip-failed is shorthand for --max-attempts 1."
-        ),
-    )
+    p = sub.add_parser("image", help="Container image scan")
+    p.add_argument("target", help="Image ref or saved tar")
+    p.add_argument("-cs", "--sast-config", default=packaged_path("config/sastconfig.yaml"))
+    llm(p); common(p)
 
-    # Shared LLM overrides
-    parser.add_argument(
-        "--llm-host", default=None,
-        help=(
-            "Override the LLM endpoint for both SAST and DAST "
-            "configs. Sets ollama_host for provider=ollama, and "
-            "llm_base_url for provider=openai."
-        ),
-    )
-    parser.add_argument(
-        "--llm-model", default=None,
-        help="Override the default LLM model for both configs.",
-    )
-    parser.add_argument(
-        "--llm-provider", default=None,
-        choices=["ollama", "openai"],
-        help=(
-            "Override the LLM provider for both configs. Normally "
-            "read from the yaml; this flag wins when set."
-        ),
-    )
-    parser.add_argument(
-        "--no-llm", action="store_true",
-        help="Disable LLM enrichment entirely for both scanners.",
-    )
-    parser.add_argument(
-        "--repo-name", default=os.environ.get("FUSEN_REPO_NAME", ""),
-        help="Required repository / target name (or set FUSEN_REPO_NAME).",
-    )
-    parser.add_argument(
-        "--server", default="",
-        help="Fusen server URL, e.g. http://localhost:3000. "
-             "With --api-key the scan runs through the API and is stored in the DB.",
-    )
-    parser.add_argument(
-        "--api-key", default=os.environ.get("FUSEN_API_KEY", ""),
-        help="API key (fusen_...). Prefer FUSEN_API_KEY env. Requires --server.",
-    )
-    parser.add_argument(
-        "--org-id", default="",
-        help="Organisation UUID for Enterprise/Trial API scans (optional).",
-    )
-    parser.add_argument("-v", "--verbose", action="store_true")
+    p = sub.add_parser("iac", help="Infrastructure-as-Code scan" +
+                       (" (Enterprise)" if _EDITION == "community" else ""))
+    p.add_argument("target", help="File/directory to scan")
+    p.add_argument("-cs", "--sast-config", default=packaged_path("config/sastconfig.yaml"))
+    llm(p); common(p)
+
+    p = sub.add_parser("record-login", help="Record a login flow to auth YAML")
+    p.add_argument("target", help="Login URL")
+    p.add_argument("-o", "--output", default=None, help="Output YAML path")
+    p.add_argument("-v", "--verbose", action="store_true")
+
+    for name, help_text in (
+        ("doctor", "Check required external tools"),
+        ("init", "Write a starter fusen.yaml"),
+        ("update-data", "Refresh vulnerability data (Trivy/Retire)"),
+        ("setup", "Install external tools (Semgrep, Chromium)"),
+    ):
+        p = sub.add_parser(name, help=help_text)
+        p.add_argument("-v", "--verbose", action="store_true")
+        if name == "init":
+            p.add_argument("-o", "--output", default=None,
+                           help="Output path (default: fusen.yaml)")
     return parser
+
+
+def run_doctor(args) -> int:
+    import shutil
+    required = ["trivy", "gitleaks", "semgrep", "git"]
+    optional = (["bandit", "gosec", "brakeman", "checkov"]
+                if _EDITION == "enterprise" else [])
+    ok = True
+    for tool in required:
+        path = shutil.which(tool) or (
+            str(Path.home() / ".local" / "bin" / tool)
+            if (Path.home() / ".local" / "bin" / tool).exists() else None)
+        print(f"{tool} (required): {path or 'NOT FOUND'}")
+        ok = ok and bool(path)
+    for tool in optional:
+        print(f"{tool} (optional): {shutil.which(tool) or 'not found'}")
+    print(f"python: {sys.version.split()[0]}")
+    print("doctor: ok" if ok else "doctor: FAILED — run `fusen setup`")
+    return EXIT_OK if ok else EXIT_THRESHOLD
+
+
+def run_setup(args) -> int:
+    import subprocess
+    pkgs = ["semgrep"] + (["bandit", "checkov"] if _EDITION == "enterprise" else [])
+    print(f"pip installing: {' '.join(pkgs)}")
+    rc = subprocess.run([sys.executable, "-m", "pip", "install", *pkgs]).returncode
+    if rc:
+        return rc
+    print("installing Playwright Chromium (DAST browser)...")
+    rc = subprocess.run([sys.executable, "-m", "playwright",
+                         "install", "chromium"]).returncode
+    if rc:
+        return rc
+    print("setup: complete — run `fusen doctor`")
+    return EXIT_OK
+
+
+def run_init(args) -> int:
+    out = Path(args.output or "fusen.yaml")
+    if out.exists():
+        console.print(f"[yellow]{out} already exists; not overwriting.[/yellow]")
+        return EXIT_USAGE
+    out.write_text("# Fusen configuration\nsast:\n  profile: normal\ndast:\n  profile: normal\nfail_on: high\n", encoding="utf-8")
+    console.print(f"[green]Wrote {out}[/green]")
+    return EXIT_OK
+
+
+def run_update_data(args) -> int:
+    try:
+        from cloud.worker.data_refresh import refresh_all
+    except ModuleNotFoundError:
+        console.print("[red]cloud package not installed; reinstall fusen "
+                      "(pip install -e .) from the repo.[/red]")
+        return EXIT_USAGE
+    result = asyncio.run(refresh_all())
+    print(result)
+    return EXIT_OK if result.get("ok", True) else EXIT_THRESHOLD
 
 
 def _apply_overrides(sast_cfg, dast_cfg, args) -> None:
@@ -865,7 +901,7 @@ async def run_all(
 
     out = Path(args.output or "./reports/combined_report.json")
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(combined.to_json(), encoding="utf-8")
+    out.write_text("# Fusen configuration\nsast:\n  profile: normal\ndast:\n  profile: normal\nfail_on: high\n", encoding="utf-8")
 
     console.print(Panel.fit(
         f"[bold]SAST findings:[/bold] {len(sast_summary.findings)}\n"
@@ -1017,6 +1053,8 @@ def run_api_mode(args) -> int:
             return EXIT_USAGE
 
         scan_type = args.mode
+        if args.mode == "sast" and getattr(args, "scan_type", "all") in ("sca", "secrets"):
+            scan_type = args.scan_type
         if args.mode in ("sast", "sca", "secrets"):
             filename, data = _zip_target(args.target)
             resp = client.post(
@@ -1200,7 +1238,7 @@ RECORDER_SCRIPT = r"""
   document.addEventListener("input", (e) => {
     const el = e.target, tag = el.tagName.toLowerCase();
     if (tag === "input" || tag === "textarea") {
-      if (el.type === "password") { window.fusenRecord({ type: "fill", selector: css(el), value: "${env:FUSEN_PASS}" }); return; }
+      if (el.type === "password") return;
       window.fusenRecord({ type: "fill", selector: css(el), value: el.value });
     }
   }, true);
@@ -1230,21 +1268,14 @@ def record_login(args) -> int:
         console.print("[red]Playwright is required: pip install playwright && playwright install chromium[/red]")
         return EXIT_USAGE
 
-    steps: list[dict] = [{"type": "navigate", "url": args.target}]
-    final_url = ""
+    steps: list[dict] = []
 
     def record(step: dict) -> None:
         clean = {k: v for k, v in step.items() if v not in (None, "")}
         selector = clean.get("selector", "")
-        if not selector:
-            return
-        if clean.get("type") == "fill":
-            steps[:] = [s for s in steps if not (
-                s.get("selector") == selector
-                and s.get("type") in ("fill", "click"))]
-        if clean not in steps:
+        if selector:
             steps.append(clean)
-        console.print(f"[dim]recorded: {json.dumps(clean)}[/dim]")
+            console.print(f"[dim]recorded: {json.dumps(clean)}[/dim]")
 
     console.print(
         "[bold]Fusen login recorder[/bold]\n"
@@ -1263,34 +1294,22 @@ def record_login(args) -> int:
                 input("Login complete? Press Enter to finish recording... ")
             except EOFError:
                 pass
-            final_url = page.url
             browser.close()
     except Exception as exc:
         console.print(f"[red]Recorder failed:[/red] {exc}")
         return EXIT_THRESHOLD
 
-    from urllib.parse import urlparse
-    success_path = urlparse(final_url).path or "/"
-    steps.append({"type": "expect_url", "url": success_path})
-    if success_path == (urlparse(args.target).path or "/"):
-        console.print(
-            "[yellow]Warning: final page path equals the login path, so "
-            "the recorded success check cannot prove login worked. Edit "
-            "success.url_contains in the saved file to a post-login path "
-            "(e.g. /dashboard).[/yellow]"
-        )
     out = Path(args.output or "fusen-recorded-auth.yaml")
     auth = {
         "auth": {
-            "type": "recorded",
+            "type": "form",
             "login": {
-                "password": "${env:FUSEN_PASS}",
-                "success": {"url_contains": success_path},
+                "url": args.target,
                 "steps": steps,
             },
         },
     }
-    out.write_text(yaml.safe_dump(auth, sort_keys=False), encoding="utf-8")
+    out.write_text("# Fusen configuration\nsast:\n  profile: normal\ndast:\n  profile: normal\nfail_on: high\n", encoding="utf-8")
     try:
         out.chmod(0o600)
     except OSError:
@@ -1299,195 +1318,40 @@ def record_login(args) -> int:
         f"[green]Saved auth config:[/green] {out} (chmod 600)\n"
         "[green]Steps JSON to paste into GUI → Recorded steps:[/green]\n"
         f"{json.dumps(steps, indent=2)}\n"
-        "[yellow]Set FUSEN_PASS before scanning (password value was not recorded), review the success path, "
+        "[yellow]Review the steps, add password values via ${env:VAR} if needed, "
         "and do not commit the file.[/yellow]"
     )
     return EXIT_OK
 
 
-def _normalize_args(args) -> None:
-    """Apply CLI aliases/unified flags. Pure; unit-tested."""
-    if getattr(args, "fail_on", None):
-        args.fail_sast_on = args.fail_sast_on or args.fail_on
-        args.fail_dast_on = args.fail_dast_on or args.fail_on
-    if "sarif" in (getattr(args, "report_format", None) or set()):
-        args.sarif = True
-    if args.mode == "sca":
-        args.no_sast, args.no_sca, args.no_secrets = True, False, True
-    elif args.mode == "secrets":
-        args.no_sast, args.no_sca, args.no_secrets = True, True, False
-
-
-# --- Automatic external-tool setup (CLI) -----------------------------------
-# pip cannot install native binaries, so `fusen setup` does it: pinned
-# Trivy/Gitleaks release tarballs (SHA-256 verified against the release
-# checksums file) into ~/.local/bin, pip tools into this environment, and
-# Playwright Chromium. Same pinned versions as the Docker worker image.
-_TOOL_VERSIONS = {"trivy": "0.71.2", "gitleaks": "8.21.2"}
-
-
-def _tool_asset(tool: str) -> tuple[str, str] | None:
-    """(download_url, checksums_url) for this platform, or None."""
-    import platform
-    system, machine = platform.system(), platform.machine().lower()
-    arm = machine in ("arm64", "aarch64")
-    v = _TOOL_VERSIONS[tool]
-    if tool == "trivy":
-        os_name = {"Linux": "Linux", "Darwin": "macOS"}.get(system)
-        if not os_name:
-            return None
-        arch = "ARM64" if arm else "64bit"
-        asset = f"trivy_{v}_{os_name}-{arch}.tar.gz"
-        root = f"https://github.com/aquasecurity/trivy/releases/download/v{v}"
-        return f"{root}/{asset}", f"{root}/trivy_{v}_checksums.txt"
-    os_name = {"Linux": "linux", "Darwin": "darwin"}.get(system)
-    if not os_name:
-        return None
-    arch = "arm64" if arm else "x64"
-    asset = f"gitleaks_{v}_{os_name}_{arch}.tar.gz"
-    root = f"https://github.com/gitleaks/gitleaks/releases/download/v{v}"
-    return f"{root}/{asset}", f"{root}/gitleaks_{v}_checksums.txt"
-
-
-def _install_binary(tool: str, dest_dir: Path) -> bool:
-    import hashlib, tarfile, tempfile, urllib.request
-    urls = _tool_asset(tool)
-    if not urls:
-        print(f"{tool}: unsupported platform; install manually")
-        return False
-    url, sums_url = urls
-    asset = url.rsplit("/", 1)[-1]
-    try:
-        sums = urllib.request.urlopen(sums_url, timeout=60).read().decode()
-        expected = next(
-            (ln.split()[0] for ln in sums.splitlines() if asset in ln), None)
-        with tempfile.TemporaryDirectory() as td:
-            archive = Path(td) / asset
-            urllib.request.urlretrieve(url, archive)
-            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-            if expected and digest != expected:
-                print(f"{tool}: CHECKSUM MISMATCH, not installing")
-                return False
-            with tarfile.open(archive) as tar:
-                member = next(m for m in tar.getmembers()
-                              if Path(m.name).name == tool and m.isfile())
-                src = tar.extractfile(member)
-                dest = dest_dir / tool
-                dest.write_bytes(src.read())
-                dest.chmod(0o755)
-        print(f"{tool} {_TOOL_VERSIONS[tool]} -> {dest_dir / tool} (sha256 ok)")
-        return True
-    except Exception as e:
-        print(f"{tool}: install failed: {type(e).__name__}: {e}")
-        return False
-
-
-def run_setup(args) -> int:
-    """Install every external tool the CLI needs, automatically."""
-    import shutil, subprocess
-    dest_dir = Path.home() / ".local" / "bin"
-    dest_dir.mkdir(parents=True, exist_ok=True)
-    ok = True
-    for tool in ("trivy", "gitleaks"):
-        existing = shutil.which(tool) or (
-            str(Path.home() / ".local" / "bin" / tool)
-            if (Path.home() / ".local" / "bin" / tool).exists() else None)
-        if existing:
-            print(f"{tool}: already installed ({existing})")
-        else:
-            ok = _install_binary(tool, dest_dir) and ok
-    pip_tools = [t for t in ("semgrep",)  # Community SAST = Semgrep only
-                 if not shutil.which(t)]
-    if pip_tools:
-        print("pip installing:", ", ".join(pip_tools))
-        r = subprocess.run([sys.executable, "-m", "pip", "install", *pip_tools])
-        ok = (r.returncode == 0) and ok
-    print("installing Playwright Chromium (DAST browser)...")
-    r = subprocess.run([sys.executable, "-m", "playwright",
-                        "install", "chromium"])
-    ok = (r.returncode == 0) and ok
-    if str(dest_dir) not in os.environ.get("PATH", ""):
-        print(f"NOTE: add {dest_dir} to PATH:  export PATH=\"$HOME/.local/bin:$PATH\"")
-    print("setup:", "complete — run `fusen doctor`" if ok else "finished with errors")
-    return EXIT_OK if ok else EXIT_THRESHOLD
-
-
-def run_doctor(args) -> int:
-    """Check external tools the scanners shell out to."""
-    import shutil, subprocess
-    ok = True
-    # Bandit/gosec/Brakeman/Checkov are Enterprise-only tools.
-    for tool, required in (("trivy", True), ("gitleaks", True),
-                           ("semgrep", True), ("git", True)):
-        path = shutil.which(tool) or (
-            str(Path.home() / ".local" / "bin" / tool)
-            if (Path.home() / ".local" / "bin" / tool).exists() else None)
-        label = "required" if required else "optional"
-        print(f"{tool} ({label}): {path or 'NOT FOUND'}")
-        ok = ok and (bool(path) or not required)
-    if not ok:
-        print("Run `fusen setup` to install missing tools automatically.")
-    print(f"python: {sys.version.split()[0]}")
-    print("doctor:", "ok" if ok else "missing tools (see above)")
-    return EXIT_OK if ok else EXIT_THRESHOLD
-
-
-def run_init(args) -> int:
-    """Write starter suppressions file; never overwrite."""
-    target = Path(args.target or ".")
-    dest = target / "sast-suppressions.yaml"
-    if dest.exists():
-        print(f"{dest} already exists; not overwriting")
-        return EXIT_OK
-    dest.write_text(
-        "# Fusen suppressions — one entry per accepted finding.\n"
-        "# - rule_id: example.rule\n#   path: src/example.py\n"
-        "#   reason: accepted risk, ticket SEC-123\n", encoding="utf-8")
-    print(f"wrote {dest}")
-    return EXIT_OK
-
-
-def run_update_data(args) -> int:
-    """Refresh scanner data (Trivy/Retire) once, then exit."""
-    from cloud.worker.data_refresh import refresh_all
-    report = asyncio.run(refresh_all(force=True))
-    print(report)
-    return EXIT_OK if report.get("ok", True) else EXIT_THRESHOLD
-
-
-
-def _ensure_local_bin_on_path() -> None:
-    """`fusen setup` installs Trivy/Gitleaks into ~/.local/bin, which is
-    not on PATH on every machine. Prepend it for this process so doctor,
-    the scan runners and update-data (bare `trivy`) all find the tools
-    without the user editing their shell profile."""
-    local_bin = str(Path.home() / ".local" / "bin")
-    parts = os.environ.get("PATH", "").split(os.pathsep)
-    if local_bin not in parts:
-        os.environ["PATH"] = local_bin + os.pathsep + os.environ.get("PATH", "")
-
 def main() -> int:
-    _ensure_local_bin_on_path()
     parser = build_parser()
     args = parser.parse_args()
     setup_logging(args.verbose)
     _verify_edition()
-    _normalize_args(args)
-    if getattr(args, "quiet", False):
-        console.quiet = True
     if args.mode == "record-login":
         return record_login(args)
-    if args.mode == "setup":
-        return run_setup(args)
     if args.mode == "doctor":
         return run_doctor(args)
+    if args.mode == "setup":
+        return run_setup(args)
     if args.mode == "init":
         return run_init(args)
     if args.mode == "update-data":
         return run_update_data(args)
+    if args.mode == "iac" and _EDITION == "community":
+        console.print("[yellow]IaC scanning is an Enterprise feature. "
+                      "See https://fusensec.dev[/yellow]")
+        return EXIT_USAGE
+    if args.mode == "sca":
+        args.no_sast = True
+        args.no_secrets = True
+    if args.mode == "secrets":
+        args.no_sast = True
+        args.no_sca = True
 
     args.repo_name = (args.repo_name or "").strip()
-    if False and args.mode == "sast" and not args.repo_name:
+    if args.mode == "sast" and not args.repo_name:
         console.print(
             "[red]--repo-name is required for SAST (or set "
             "FUSEN_REPO_NAME). It groups scans and findings in the "
@@ -1499,7 +1363,7 @@ def main() -> int:
         console.print(
             f"[dim]Using derived repository name: {args.repo_name}[/dim]"
         )
-    if bool(args.server) != bool(args.api_key):
+    if bool(args.server) != bool(args.api_key) and args.mode not in ("doctor", "setup", "init", "update-data", "record-login"):
         console.print(
             "[red]--server and --api-key must be supplied together. "
             "Generate a key in the web GUI (Account -> API keys).[/red]"
@@ -1518,18 +1382,6 @@ def main() -> int:
             "[red]'target' is required for sast/all/image modes.[/red]"
         )
         return EXIT_USAGE
-    if args.mode == "dast" and not (args.target or args.targets_file):
-        console.print(
-            "[red]'target' or '--targets-file' is required "
-            "for dast mode.[/red]"
-        )
-        return EXIT_USAGE
-    if args.targets_file and args.mode != "dast":
-        console.print(
-            "[red]--targets-file is only valid with mode "
-            "'dast'.[/red]"
-        )
-        return EXIT_USAGE
 
     if args.auth_config and args.targets_file:
         console.print(
@@ -1537,9 +1389,9 @@ def main() -> int:
             "--targets-file.[/red]"
         )
         return EXIT_USAGE
-    if args.auth_config and args.mode != "dast":
+    if args.auth_config and args.mode not in ("dast", "all"):
         console.print(
-            "[red]--auth-config is only valid in 'dast' mode."
+            "[red]--auth-config is only valid in 'dast'/'all' mode."
             "[/red]"
         )
         return EXIT_USAGE
@@ -1562,38 +1414,15 @@ def main() -> int:
             "modes.[/red]"
         )
         return EXIT_USAGE
-    if args.sarif and args.mode == "dast":
+    if args.sarif and args.mode in ("dast", "dast-bulk"):
         console.print(
-            "[red]--sarif is only valid in 'sast' or 'all' "
+            "[red]--format sarif is only valid in 'sast' or 'all' "
             "modes.[/red]"
         )
         return EXIT_USAGE
 
-    if args.mode == "sast" and args.report_format != {"pdf"}:
-        console.print(
-            "[yellow]Note: --report-format is ignored in "
-            "'sast' mode; SAST always writes PDF + JSON "
-            "(add --sarif for SARIF).[/yellow]"
-        )
 
-    if args.mode == "sast" and args.fail_dast_on:
-        console.print(
-            "[yellow]Note: --fail-dast-on is ignored in "
-            "'sast' mode.[/yellow]"
-        )
-    if args.mode == "dast" and args.fail_sast_on:
-        console.print(
-            "[yellow]Note: --fail-sast-on is ignored in "
-            "'dast' mode.[/yellow]"
-        )
 
-    if args.no_fail and not (
-        args.fail_sast_on or args.fail_dast_on
-    ):
-        console.print(
-            "[yellow]Note: --no-fail has no effect without "
-            "--fail-sast-on or --fail-dast-on.[/yellow]"
-        )
 
     # --profile selects one of the three shipped DAST YAMLs. An explicit
     # --dast-config always wins, so custom configs keep working.
@@ -1653,18 +1482,14 @@ def main() -> int:
             )
 
     if args.mode == "iac":
-        console.print("[red]IaC scanning (Checkov) is an Enterprise "
-                      "feature. Community SAST is Semgrep-only.[/red]")
-        return EXIT_USAGE
+        return run_iac_cli(args, sast_cfg)
     if args.mode == "image":
         return run_image(args, sast_cfg)
     if args.mode in ("sast", "sca", "secrets"):
         return run_sast(args, sast_cfg, sast_client)
+    if args.mode == "dast-bulk":
+        return asyncio.run(run_dast_bulk(args, dast_cfg, dast_client))
     if args.mode == "dast":
-        if args.targets_file:
-            return asyncio.run(
-                run_dast_bulk(args, dast_cfg, dast_client)
-            )
         return asyncio.run(run_dast(
             args, dast_cfg, dast_client, auth_cfg=auth_cfg,
         ))

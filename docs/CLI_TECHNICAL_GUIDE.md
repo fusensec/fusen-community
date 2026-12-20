@@ -24,7 +24,7 @@ Modes:
 fusen sast  /path/to/source        # static analysis
 fusen dast  https://target.test    # dynamic testing
 fusen all   /path/to/source --dast-url https://target.test
-fusen image repo/name:tag --no-llm --sarif        # container image
+fusen image repo/name:tag --no-llm --format pdf,sarif        # container image
 ```
 
 ## 2. Command reference
@@ -35,17 +35,17 @@ fusen image repo/name:tag --no-llm --sarif        # container image
 | `-cd/--dast-config` | dast, all | Explicit DAST YAML; overrides `--profile` |
 | `--profile {quick,normal}` | dast, all | Tier preset (normal = `config/dastconfig.yaml`) |
 | `-o/--output` | both | Output PDF path |
-| `--report-format FMT` | dast | Comma-separated `pdf,html,json` or `all`; default `pdf` |
+| `--format FMT` | dast | Comma-separated `pdf,html,json` or `all`; default `pdf` |
 | `--no-sast`, `--no-sca`, `--no-secrets` | sast | Skip individual SAST phases |
 | `--no-custom-rules` | sast | Skip validated rules in `sast/rules/` |
 | `--include-fp` | sast | Include `FALSE_POSITIVE` findings in PDF |
 | `--baseline PATH`, `--write-baseline PATH` | sast | Suppress/write a JSON or SARIF baseline |
 | `--suppressions PATH` | sast | Suppression YAML (auto-discovered in target/CWD) |
 | `--sarif` | sast | Write SARIF 2.1.0 alongside PDF/JSON |
-| `--fail-sast-on LEVEL`, `--fail-dast-on LEVEL` | both | Non-zero exit at/above threshold; report always written, FPs excluded |
-| `--no-fail` | both | Disable threshold exits |
-| `--scan-type` | dast | Restrict to `all,xss,sqli,rce,lfi,ssrf,xxe,open_redirect` |
-| `--headless`, `--no-headless` | dast | Browser mode (default headless in CI) |
+| `--fail-on LEVEL`, `--fail-on LEVEL` | both | Non-zero exit at/above threshold; report always written, FPs excluded |
+| `--fail-on` | both | Disable threshold exits |
+| `--checks` | dast | Restrict to `all,xss,sqli,rce,lfi,ssrf,xxe,open_redirect` |
+| `--headed` | dast | Browser mode (default headless in CI) |
 | `--auth-config PATH` | dast | YAML auth config; secrets via `${env:NAME}` |
 | `--dast-url URL` | all | DAST target in `all` mode |
 | `--targets-file`, `--targets-resume`, `--targets-fail`, `--skip-existing-reports`, `--skip-failed`, `--max-attempts` | dast | Bulk scanning over a URL list |
@@ -60,7 +60,7 @@ Exit codes: `0` ok, `1` threshold hit / scan failure, `2` usage/config error.
 1. **Semgrep** (`_run_semgrep`) — universal packs + per-language packs from detected languages + validated custom rules. Invalid rules are skipped with a warning.
 2. **Trivy** — SCA + secrets in one pass (`--no-sca`).
 3. **Gitleaks** — secrets (`--no-secrets`).
-4. **Language extras** — `sast/language_tools.py` selects tools by detected language and `enable_*` config flags; each runner self-checks `is_available()`. **Community ships an empty registry** — extra engines belong to Enterprise.
+4. **Language extras** — `sast/language_tools.py` selects tools by detected language and `enable_*` config flags; each runner self-checks `is_available()`. **Community ships an empty registry** — extra engines belong to Enterprise/Trial.
 5. Same-origin SRI filter, reachability analysis, LLM triage, deduplication, severity/CVSS reconciliation.
 6. Reports: PDF always; JSON/SARIF/baseline optional.
 
@@ -108,7 +108,7 @@ with an `IMAGE:` prefix. Add a new mode in `main.py`, a GUI button in
 `runner.py`/`scanner_runner.py`.
 
 ### Add a report format / LLM provider
-- Reports: `dast/reporting/` and `sast/reporting/`; expose through CLI `--report-format` / `--sarif`.
+- Reports: `dast/reporting/` and `sast/reporting/`; expose through CLI `--format` / `--sarif`.
 - LLM: `shared/llm_factory.py` (`ollama` / `openai`-compatible, including OpenRouter).
 
 ## 6. For security engineers
@@ -149,7 +149,7 @@ Docker image publication: package version in `pyproject.toml`, image tags via
 | Symptom | Fix |
 |---|---|
 | `config not found` after pip install | Reinstall the wheel; `packaged_path()` needs bundled YAML |
-| `runner unavailable` | Install the binary or use Enterprise for extra engines |
+| `runner unavailable` | Install the binary or use Enterprise/Trial for extra engines |
 | Image scan empty or fails | Check `trivy --version`, image ref/tar path, and network access for DB |
 | Login fails | Secrets via `${env:NAME}`; success URL must be unique to authenticated pages |
 | WAF block pages reported as findings | Check `verdict`/evidence — WAF 200 pages are rejected by the confirmer |

@@ -7,14 +7,14 @@ shape as SAST/SCA with an `IMAGE:` rule prefix.
 ## CLI
 
 ```bash
-fusen image repo/name:tag --no-llm --report-format json,pdf -o scan.pdf
-fusen image ./saved-image.tar --no-llm --sarif
+fusen image repo/name:tag --no-llm --format json,pdf -o scan.pdf
+fusen image ./saved-image.tar --no-llm --format pdf,sarif
 ```
 
 - Target is an image reference (`:tag` optional) or a saved `.tar` archive.
 - `--profile` does not apply; image scans run through the Trivy image mode.
 - Reports: PDF (default), JSON and SARIF (`--sarif`).
-- `--fail-sast-on LEVEL` makes the CLI exit non-zero at/above a severity.
+- `--fail-on LEVEL` makes the CLI exit non-zero at/above a severity.
 
 ## GUI
 

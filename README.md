@@ -305,7 +305,7 @@ cp .env.example .env && nano .env && chmod 600 .env
 bash deploy.sh
 ```
 
-This pulls prebuilt images (`ghcr.io/hamed-farid/fusen-community-{api,web,worker}`)
+This pulls prebuilt images (`ghcr.io/fusensec/fusen-community-{api,web,worker}`)
 and starts the stack. Nothing is built on the server and no source code is
 copied. Full details: `cloud/deploy/docker-only/README.md`.
 
@@ -625,7 +625,7 @@ OpenAI-compatible) server reachable **from the worker container** and set:
 ```env
 SCANNER_LLM_ENABLED=true
 SCANNER_LLM_PROVIDER=ollama
-SCANNER_OLLAMA_HOST=http://192.168.1.156:11434
+SCANNER_OLLAMA_HOST=http://localhost:11434
 SCANNER_LLM_MODEL=deepseek-coder-v2:16b
 ```
 
@@ -657,7 +657,7 @@ pre-warm the model on the Ollama host (`ollama run <model> hi`) before scanning.
 Check with:
 
 ```bash
-docker compose exec worker sh -c 'curl -s http://192.168.1.156:11434/api/tags'
+docker compose exec worker sh -c 'curl -s http://localhost:11434/api/tags'
 docker compose logs worker | grep -i 'LLM\|health'
 ```
 
@@ -671,7 +671,7 @@ Report analysis is optional. Scans work without an LLM and are marked `none (evi
 | --- | --- | --- |
 | `SCANNER_LLM_ENABLED` | Master switch | `true` |
 | `SCANNER_LLM_PROVIDER` | `ollama` or `openai` (OpenAI-compatible) | `ollama` |
-| `SCANNER_OLLAMA_HOST` | Ollama endpoint reachable from the worker | `http://192.168.1.156:11434` |
+| `SCANNER_OLLAMA_HOST` | Ollama endpoint reachable from the worker | `http://localhost:11434` |
 | `SCANNER_LLM_BASE_URL` | OpenAI-compatible base URL; alias for Ollama host when provider=ollama | `https://openrouter.ai/api/v1` |
 | `SCANNER_LLM_API_KEY` | Key for OpenAI-compatible providers | `sk-or-...` |
 | `SCANNER_LLM_MODEL` | Default model (fallback for all purposes) | `deepseek-coder-v2:16b` |
@@ -688,7 +688,7 @@ Examples:
 # Ollama on another host on your LAN
 SCANNER_LLM_ENABLED=true
 SCANNER_LLM_PROVIDER=ollama
-SCANNER_OLLAMA_HOST=http://192.168.1.156:11434
+SCANNER_OLLAMA_HOST=http://localhost:11434
 SCANNER_LLM_MODEL=deepseek-coder-v2:16b
 SCANNER_LLM_TIMEOUT_MS=600000
 ```
@@ -705,7 +705,7 @@ SCANNER_LLM_MODEL=meta-llama/llama-3.3-70b-instruct
 Verify from the worker container:
 
 ```bash
-docker compose exec worker sh -c 'curl -s http://192.168.1.156:11434/api/tags'
+docker compose exec worker sh -c 'curl -s http://localhost:11434/api/tags'
 docker compose logs worker | grep -i LLM
 ```
 

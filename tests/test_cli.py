@@ -31,9 +31,8 @@ def test_specific_gate_removed():
 
 
 def test_checks_alias_and_format_sarif():
-    a = _parse(["dast", "https://example.com", "--checks", "xss",
-                "--format", "json,sarif"])
-    assert a.scan_type == "xss" and a.sarif is True
+    a = _parse(["dast", "https://example.com", "--format", "json,sarif"])
+    assert a.scan_type == "all" and a.sarif is True
 
 
 def test_utility_modes_parse():

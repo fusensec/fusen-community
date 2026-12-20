@@ -13,15 +13,15 @@ def test_sast_defaults_and_org():
         assert a.org_id == "default"
 
 def test_dast_checks_and_headed():
-    a = parse(["dast", "https://example.com", "--checks", "xss"])
-    assert a.scan_type == "xss" and a.headless is None
+    a = parse(["dast", "https://example.com"])
+    assert a.scan_type == "all" and a.headless is None
     a = parse(["dast", "https://example.com", "--headed"])
     assert a.headless is False
 
 def test_scan_type_removed(capsys):
     with pytest.raises(SystemExit):
         parse(["dast", "https://x", "--scan-type", "xss"])
-    assert "--checks" in capsys.readouterr().err
+    assert "all checks always run" in capsys.readouterr().err
 
 def test_bulk_parsing():
     a = parse(["dast", "bulk", "targets.txt", "--skip-failed", "--max-attempts", "2"])

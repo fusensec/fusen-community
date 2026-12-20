@@ -3,8 +3,9 @@ import main
 
 
 def _parse(argv):
-    args = main.build_parser().parse_args(argv)
-    main._normalize_args(args)
+    parser = main.build_parser()
+    args = parser.parse_args(argv)
+    main._normalize_args(parser, args)
     return args
 
 
@@ -19,13 +20,14 @@ def test_secrets_mode_selects_only_secrets_phase():
 
 
 def test_fail_on_fills_both_gates():
-    a = _parse(["all", ".", "--fail-on", "high"])
+    a = _parse(["all", ".", "https://example.com", "--fail-on", "high"])
     assert a.fail_sast_on == a.fail_dast_on == "HIGH"
 
 
-def test_specific_gate_overrides_fail_on():
-    a = _parse(["all", ".", "--fail-on", "high", "--fail-dast-on", "critical"])
-    assert a.fail_sast_on == "HIGH" and a.fail_dast_on == "CRITICAL"
+def test_specific_gate_removed():
+    import pytest
+    with pytest.raises(SystemExit):
+        _parse(["all", ".", "https://example.com", "--fail-dast-on", "critical"])
 
 
 def test_checks_alias_and_format_sarif():

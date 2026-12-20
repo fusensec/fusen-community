@@ -23,6 +23,7 @@ type ReportFmt =
   | "pdf"
   | "json"
   | "sarif"
+  | "sbom"
   | "correlated-pdf"
   | "sast-pdf"
   | "dast-pdf"
@@ -39,6 +40,7 @@ type DetailFinding = Awaited<ReturnType<typeof getScan>>["findings"][number] & {
 
 type DetailScan = Awaited<ReturnType<typeof getScan>> & {
   has_sarif?: boolean;
+  has_sbom?: boolean;
   findings: DetailFinding[];
 };
 
@@ -123,6 +125,7 @@ export default function ScanDetail() {
   const hasPdf = scan.has_pdf !== false;
   const hasJson = scan.has_json !== false;
   const hasSarif = Boolean(scan.has_sarif);
+  const hasSbom = Boolean((scan as any).has_sbom) || ["sast","sca","image","combined"].includes(String(scan.type).toLowerCase());
   const hasCorrPdf = Boolean(scan.has_correlated_pdf);
   const hasSastPdf = Boolean(scan.has_sast_pdf);
   const hasDastPdf = Boolean(scan.has_dast_pdf);
@@ -137,7 +140,7 @@ export default function ScanDetail() {
     hasSastPdf || hasSastJson || hasDastPdf || hasDastJson;
 
   const hasAnyReport =
-    hasSplitReports || hasPdf || hasJson || hasSarif || hasCorrPdf;
+    hasSplitReports || hasPdf || hasJson || hasSarif || hasCorrPdf || hasSbom;
 
   return (
     <div className="space-y-6">
@@ -400,6 +403,20 @@ export default function ScanDetail() {
                   Download Correlations PDF
                 </button>
               )}
+            </div>
+          )}
+
+          {hasSbom && (
+            <div className="border-t border-slate-800 pt-4">
+              <p className="text-xs uppercase tracking-wide text-slate-500 mb-2">
+                Software bill of materials
+              </p>
+              <button
+                onClick={() => downloadReport(scan.id, "sbom", toast)}
+                className="btn-secondary"
+              >
+                Download SBOM (CycloneDX)
+              </button>
             </div>
           )}
 
@@ -674,7 +691,7 @@ async function downloadReport(
 
     const disposition = res.headers.get("Content-Disposition") || "";
     const headerMatch = disposition.match(/filename="?([^"]+)"?/i);
-    const ext = fmt === "sarif"
+    const ext = fmt === "sbom" ? "cdx.json" : fmt === "sarif"
       ? "sarif"
       : fmt.endsWith("json") ? "json" : "pdf";
     const fallbackSuffix =

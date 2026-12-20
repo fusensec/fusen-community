@@ -366,10 +366,8 @@ async def run_image(
     cfg.report_llm_display = _llm_display_label(get_settings(), cfg)
     if not ImageRunner.is_available():
         raise RuntimeError("Trivy is required for image scanning")
-    findings = await asyncio.to_thread(
-        ImageRunner(scan_timeout=int(getattr(cfg, "sca_scan_timeout", 1800))).run,
-        target,
-    )
+    _img = ImageRunner(scan_timeout=int(getattr(cfg, "sca_scan_timeout", 1800)))
+    findings = await asyncio.to_thread(_img.run, target)
     summary = ScanSummary(
         target=target,
         scan_type="image",
@@ -378,6 +376,7 @@ async def run_image(
         raw_findings_count=len(findings),
         llm_provider="none",
     )
+    summary.sbom_components = list(getattr(_img, 'last_components', []) or [])
     summary.recompute_counts()
     progress.finish(f"{len(findings)} finding(s)")
 
@@ -555,6 +554,7 @@ def _merge_summaries(sast: ScanSummary, dast: ScanSummary) -> ScanSummary:
         warnings=list(sast.warnings or []) + list(dast.warnings or []),
         llm_provider=sast.llm_provider,
     )
+    merged.sbom_components = list(getattr(sast, 'sbom_components', []) or [])
     merged.recompute_counts()
     return merged
 

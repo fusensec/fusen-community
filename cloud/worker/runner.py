@@ -300,7 +300,7 @@ async def execute_scan(scan_id: str) -> None:
         await _progress(factory, scan.id, "Uploading reports", 95, 100, "")
         await db.commit()
 
-        pdf_key = json_key = corr_key = sarif_key = None
+        pdf_key = json_key = corr_key = sarif_key = sbom_key = None
         sast_pdf_key = dast_pdf_key = None
         sast_json_key = dast_json_key = None
 
@@ -395,6 +395,17 @@ async def execute_scan(scan_id: str) -> None:
             pdf_key = dast_pdf_key or sast_pdf_key or pdf_key
             json_key = dast_json_key or sast_json_key or json_key
 
+            _comps = list(getattr(summary, "sbom_components", []) or [])
+            if _comps:
+                try:
+                    from shared.sbom import write_sbom
+                    _sbom_path = work / "sbom.cdx.json"
+                    write_sbom(_sbom_path, _comps, summary.findings,
+                               name=str(scan.repo_name or scan.id), serial=str(scan.id))
+                    sbom_key = report_service.upload_report(
+                        _sbom_path, f"reports/{scan.id}/sbom.cdx.json")
+                except Exception:
+                    logger.exception("SBOM generation failed")
             if corr_pdf.exists():
                 corr_key = report_service.upload_report(
                     corr_pdf, f"reports/{scan.id}/correlations.pdf",
@@ -418,6 +429,7 @@ async def execute_scan(scan_id: str) -> None:
                 report_pdf_key=pdf_key,
                 report_json_key=json_key,
                 report_sarif_key=sarif_key,
+                report_sbom_key=sbom_key,
                 report_correlated_pdf_key=corr_key,
                 report_sast_pdf_key=sast_pdf_key,
                 report_dast_pdf_key=dast_pdf_key,
@@ -646,6 +658,7 @@ def _build_summary_dict(summary) -> dict:
         "pages_scanned": getattr(summary, "pages_scanned", 0),
         "files_scanned": getattr(summary, "files_scanned", 0),
         "threshold_hit": bool(getattr(summary, "threshold_hit", False)),
+        "sbom_component_count": len(getattr(summary, "sbom_components", []) or []),
         # NEW — persist detected stack and WAF state
         "tech_stack_summary": getattr(summary, "tech_stack_summary", ""),
         "tech_stack_languages": list(getattr(summary, "tech_stack_languages", []) or []),

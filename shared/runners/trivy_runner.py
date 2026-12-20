@@ -178,6 +178,7 @@ class TrivyRunner:
             java_db_repository or DEFAULT_JAVA_DB_REPOSITORY
         )
         self.offline_scan = offline_scan
+        self.last_components: List[Dict[str, Any]] = []
         self.airgap = airgap
 
         self._trivy_cmd = find_trivy()
@@ -207,6 +208,8 @@ class TrivyRunner:
             cmd.extend(["--config", self.config_file])
         if self.offline_scan or self.airgap:
             cmd.append("--offline-scan")
+        if self.scan_mode in ("fs", "image"):
+            cmd.append("--list-all-pkgs")
         if self.scan_mode == "fs":
             # --skip-dirs is a filesystem flag; not applicable to sbom/image.
             for d in self.skip_dirs:
@@ -306,6 +309,8 @@ class TrivyRunner:
         data = self._execute(target)
         if data is None:
             return []
+        from shared.sbom import extract_components
+        self.last_components = extract_components(data)
 
         findings: List[Finding] = []
         findings.extend(self._parse_vulns(data))

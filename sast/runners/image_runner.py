@@ -29,6 +29,7 @@ class ImageRunner(BaseRunner):
 
     def __init__(self, scan_timeout: int = 900) -> None:
         self.scan_timeout = scan_timeout
+        self.last_components = []
         self._trivy = TrivyRunner(
             scan_timeout=scan_timeout,
             scan_mode="image",
@@ -40,6 +41,7 @@ class ImageRunner(BaseRunner):
         if not target or not target.strip():
             raise ValueError("image target must be a reference or tar path")
         findings = self._trivy.run(target.strip())
+        self.last_components = list(getattr(self._trivy, 'last_components', []) or [])
         for f in findings:
             f.rule_id = "IMAGE:" + f.rule_id
             f.category = "Container image / " + f.category

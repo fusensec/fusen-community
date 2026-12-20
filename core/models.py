@@ -168,6 +168,7 @@ class ScanSummary:
     filtered_findings: List[Finding] = field(default_factory=list)
 
     correlations: List[Dict[str, Any]] = field(default_factory=list)
+    sbom_components: List[Dict[str, Any]] = field(default_factory=list)
     findings: List[Finding] = field(default_factory=list)
 
     def recompute_counts(self) -> None:

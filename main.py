@@ -69,7 +69,7 @@ EXIT_THRESHOLD = 1
 EXIT_USAGE = 2
 
 
-_VALID_FORMATS = {"pdf", "html", "json", "sarif"}
+_VALID_FORMATS = {"pdf", "html", "json", "sarif", "sbom"}
 
 
 def _parse_report_formats(value: str) -> Set[str]:
@@ -91,7 +91,7 @@ def _parse_report_formats(value: str) -> Set[str]:
     if invalid:
         raise argparse.ArgumentTypeError(
             f"unknown report format(s): {', '.join(sorted(invalid))}. "
-            f"Valid: pdf, html, json, sarif, all"
+            f"Valid: pdf, html, json, sarif, sbom, all"
         )
     return parts
 
@@ -184,7 +184,8 @@ def _normalize_args(parser, args):
     # --format -> legacy report_format + sarif bool
     formats = set(args.format or {"pdf"})
     args.sarif = "sarif" in formats
-    args.report_format = formats - {"sarif"} or {"pdf"}
+    args.sbom = "sbom" in formats
+    args.report_format = formats - {"sarif", "sbom"} or {"pdf"}
     # --fail-on -> legacy thresholds (both phases)
     args.fail_sast_on = args.fail_on
     args.fail_dast_on = args.fail_on
@@ -239,7 +240,7 @@ def build_parser() -> argparse.ArgumentParser:
                        help="Output report path (YAML for record-login)")
         p.add_argument("--format", default={"pdf"}, type=_parse_report_formats,
                        metavar="FMT",
-                       help="Comma-separated: pdf,html,json,sarif or all. Default: pdf")
+                       help="Comma-separated: pdf,html,json,sarif,sbom or all. Default: pdf")
         p.add_argument("--fail-on", default=None, type=_parse_fail_severity,
                        metavar="LEVEL",
                        help="Exit non-zero if any finding at LEVEL or higher "
@@ -683,6 +684,14 @@ def run_sast(
         write_baseline_path=getattr(args, "write_baseline", None),
     )
 
+    if getattr(args, "sbom", False):
+        from shared.sbom import components_from_findings, write_sbom
+        _comps = list(getattr(summary, "sbom_components", []) or [])
+        _out = Path(args.output).with_name(Path(args.output).stem + ".cdx.json") if args.output else Path("reports/sbom.cdx.json")
+        write_sbom(_out, _comps or components_from_findings(summary.findings),
+                   summary.findings, name=args.repo_name or summary.target,
+                   full_inventory=bool(_comps))
+        console.print(f"[bold]SBOM:[/bold] {_out} ({len(_comps)} components)")
     lines = [
         f"[bold]Target:[/bold] {summary.target}",
         f"[bold]Findings:[/bold] {summary.total_findings}",
@@ -1376,9 +1385,10 @@ def run_image(args, sast_cfg) -> int:
         console.print(f"[red]{e}[/red]")
         return EXIT_USAGE
     try:
-        findings = ImageRunner(
+        _img_runner = ImageRunner(
             scan_timeout=int(getattr(sast_cfg, "sca_scan_timeout", 1800)),
-        ).run(image_target)
+        )
+        findings = _img_runner.run(image_target)
     except Exception as e:
         console.print(f"[red]Image scan failed:[/red] {e}")
         return EXIT_THRESHOLD
@@ -1391,6 +1401,7 @@ def run_image(args, sast_cfg) -> int:
         raw_findings_count=len(findings),
         llm_provider="none",
     )
+    summary.sbom_components = list(getattr(_img_runner, 'last_components', []) or [])
     summary.recompute_counts()
 
     orchestrator = SastOrchestrator(
@@ -1407,6 +1418,13 @@ def run_image(args, sast_cfg) -> int:
         orchestrator._write_json(summary, pdf_path)
     if getattr(args, "sarif", False):
         orchestrator._write_sarif(summary, pdf_path)
+    if getattr(args, "sbom", False):
+        from shared.sbom import components_from_findings, write_sbom
+        _comps = list(getattr(summary, "sbom_components", []) or [])
+        _out = Path(pdf_path).with_name(Path(pdf_path).stem + ".cdx.json")
+        write_sbom(_out, _comps or components_from_findings(summary.findings),
+                   summary.findings, name=image_target, full_inventory=bool(_comps))
+        console.print(f"[bold]SBOM:[/bold] {_out} ({len(_comps)} components)")
 
     console.print(
         f"[bold]Image:[/bold] {args.target}\n"

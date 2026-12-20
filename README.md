@@ -939,7 +939,7 @@ Key entry points:
 - **Repeat-scan reconciliation:** rescanning the same repo/URL auto-resolves findings fixed since the previous scan (matched by rule + location/URL), keeps them in history, and records New/Fixed counts in the scan summary and scan detail page.
 
 - **Schedules:** `GET/POST/PATCH/DELETE /api/v1/schedules` — recurring scans with a simple `M H * * *` cron; the worker scheduler enqueues due scans. Source scans may use a local path mounted into the worker.
-- **SBOM export:** `GET /api/v1/scans/{id}/report?format=sbom` — CycloneDX JSON generated from SCA/image findings.
+- **SBOM export:** `GET /api/v1/scans/{id}/report?format=sbom` — CycloneDX JSON with full component inventory (name/version/purl/licenses) plus linked vulnerabilities; GUI Download SBOM button on scan detail; CLI --format sbom.
 - **License scanning:** Trivy `license` scanner is enabled in `config/sastconfig.yaml`; findings use `LICENSE:` rule IDs with a deny/allow policy block.
 - **Risk acceptance:** `PATCH /api/v1/dashboard/findings/{id}/status` accepts `ACCEPTED` with `accepted_until`, `accepted_by` and `accept_reason`.
 - **IaC scanning:** `fusen iac <dir> --repo-name <name>` (Checkov) or upload with `scan_type=iac`. Requires `pip install checkov` for CLI or the bundled worker dependency.

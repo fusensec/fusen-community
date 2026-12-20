@@ -280,6 +280,7 @@ class SastOrchestrator:
 
         self._target_languages: Optional[Set[str]] = None
         self.warnings: List[str] = []
+        self.sbom_components = []
         self._llm_used: bool = False
         self._llm_available: bool = False
 
@@ -391,6 +392,7 @@ class SastOrchestrator:
             threshold_hit=threshold_hit,
         )
 
+        summary.sbom_components = list(getattr(self, 'sbom_components', []) or [])
         # --- Backfill CWE references ------------------------------
         from shared.cwe_references import references_for_cwes
         for f in summary.findings:
@@ -631,7 +633,9 @@ class SastOrchestrator:
                 cfg, "sca_detection_priority", "precise",
             ),
         )
-        return runner.run(target)
+        findings = runner.run(target)
+        self.sbom_components = list(getattr(runner, 'last_components', []) or [])
+        return findings
 
     def _run_gitleaks(self, target: str) -> List[Finding]:
         from sast.runners.gitleaks_runner import GitleaksRunner

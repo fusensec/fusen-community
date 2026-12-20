@@ -34,6 +34,7 @@ class ScanOut(BaseModel):
     has_pdf: bool = False
     has_json: bool = False
     has_sarif: bool = False
+    has_sbom: bool = False
     has_correlated_pdf: bool = False
     has_sast_pdf: bool = False
     has_dast_pdf: bool = False

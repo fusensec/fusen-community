@@ -77,6 +77,7 @@ def _scan_to_out(scan: Scan) -> dict:
     data["has_pdf"] = bool(scan.report_pdf_key)
     data["has_json"] = bool(scan.report_json_key)
     data["has_sarif"] = bool(scan.report_sarif_key)
+    data["has_sbom"] = bool(getattr(scan, "report_sbom_key", None)) or str(getattr(scan.type, "value", scan.type)).lower() in ("sast", "sca", "image", "combined")
     data["has_correlated_pdf"] = bool(scan.report_correlated_pdf_key)
     data["has_sast_pdf"] = bool(scan.report_sast_pdf_key)
     data["has_dast_pdf"] = bool(scan.report_dast_pdf_key)
@@ -668,43 +669,29 @@ async def download_report(
         raise HTTPException(404, "Scan not found.")
 
     if fmt == "sbom":
+        from shared.sbom import build_cyclonedx, components_from_findings
+        if getattr(scan, "report_sbom_key", None):
+            try:
+                from cloud.settings import get_settings
+                data = storage_service.download_bytes(
+                    scan.report_sbom_key, bucket=get_settings().s3_bucket_reports)
+                return StreamingResponse(BytesIO(data),
+                    media_type="application/vnd.cyclonedx+json",
+                    headers={"Content-Disposition":
+                        f'attachment; filename="scan-{scan.id}.cdx.json"'})
+            except Exception:
+                logger.exception("Stored SBOM download failed; regenerating")
         finding_rows = list((await db.execute(
             select(FindingModel).where(FindingModel.scan_id == scan.id)
         )).scalars().all())
-        components = []
-        for f in finding_rows:
-            if (f.source or "").upper() not in ("SCA", "IMAGE"):
-                continue
-            name = (f.rule_id or "unknown").split(":", 1)[-1]
-            components.append({
-                "type": "library",
-                "bom-ref": f"{name}@{f.file_path or ''}",
-                "name": name,
-                "version": f.file_path or "unknown",
-                "properties": [{
-                    "name": "fusen:severity", "value": f.severity or "UNKNOWN",
-                }],
-            })
-        bom = {
-            "bomFormat": "CycloneDX",
-            "specVersion": "1.5",
-            "serialNumber": f"urn:uuid:{scan.id}",
-            "version": 1,
-            "metadata": {
-                "component": {
-                    "type": "application", "name": str(scan.id),
-                },
-            },
-            "components": components,
-        }
+        bom = build_cyclonedx(components_from_findings(finding_rows),
+            finding_rows, name=str(scan.repo_name or scan.id),
+            serial=str(scan.id), full_inventory=False)
         return StreamingResponse(
             BytesIO(json.dumps(bom, indent=2).encode("utf-8")),
-            media_type="application/json",
-            headers={
-                "Content-Disposition":
-                    f'attachment; filename="scan-{scan.id}.cdx.json"',
-            },
-        )
+            media_type="application/vnd.cyclonedx+json",
+            headers={"Content-Disposition":
+                f'attachment; filename="scan-{scan.id}.cdx.json"'})
 
     key_map = {
         "pdf": scan.report_pdf_key,

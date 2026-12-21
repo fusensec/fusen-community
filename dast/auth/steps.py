@@ -38,6 +38,62 @@ from core.exceptions import ConfigError
 
 logger = logging.getLogger(__name__)
 
+# AUTH_CLICK_TIMEOUT_SUCCESS: a login click can succeed (browser
+# already on the post-login page) yet Playwright still raises a
+# click timeout. Judge by where the browser ended up, not only
+# by the click call: timeout + URL changed = continue and let
+# expect_url verify; timeout + URL unchanged = real failure.
+_CLICK_PRESS_MIN_TIMEOUT_MS = 15000
+
+
+def _is_click_timeout_error(e: object) -> bool:
+    name = type(e).__name__.lower()
+    return "timeout" in name or "timeout" in str(e).lower()[:200]
+
+
+async def _click_press_tolerating_nav(page, kind, selector,
+                                      key, timeout_ms) -> None:
+    before = ""
+    try:
+        before = page.url or ""
+    except Exception:
+        pass
+    timeout = max(int(timeout_ms or 0),
+                  _CLICK_PRESS_MIN_TIMEOUT_MS)
+    try:
+        if kind == "click":
+            await page.click(selector, timeout=timeout,
+                             no_wait_after=True)
+        else:
+            await page.press(selector, key, timeout=timeout,
+                             no_wait_after=True)
+    except Exception as e:
+        if not _is_click_timeout_error(e):
+            raise
+        after = ""
+        try:
+            after = page.url or ""
+        except Exception:
+            pass
+        navigated = bool(after) and after != before
+        if not navigated:
+            # Title may reveal an intermediate endpoint loading
+            # while page.url still shows the login page.
+            try:
+                title = await _expect_page_title(page)
+                navigated = _expect_title_is_intermediate(title)
+            except Exception:
+                navigated = False
+        if not navigated:
+            raise
+        logger.info(
+            "Auth %s %r timed out but browser moved %r -> %r; "
+            "continuing, expect_url will verify",
+            kind, selector, before, after,
+        )
+    await _best_effort_nav_wait(page)
+
+
 # success-strip-helpers: whitespace/zero-width chars pasted into a
 # success URL or selector must not fail auth verification when the
 # login actually reached the success page.
@@ -233,12 +289,9 @@ class StepExecutor:
             await page.fill(step.selector, step.value, timeout=step.timeout_ms)
 
         elif step.type == "click":
-            await page.click(
-                step.selector,
-                timeout=step.timeout_ms,
-                no_wait_after=True,
-            )
-            await _best_effort_nav_wait(page)
+            await _click_press_tolerating_nav(
+                page, "click", step.selector, None,
+                step.timeout_ms)
 
         elif step.type == "select":
             await page.select_option(step.selector, step.value, timeout=step.timeout_ms)
@@ -247,12 +300,9 @@ class StepExecutor:
             await page.check(step.selector, timeout=step.timeout_ms)
 
         elif step.type == "press":
-            await page.press(
-                step.selector, step.key,
-                timeout=step.timeout_ms,
-                no_wait_after=True,
-            )
-            await _best_effort_nav_wait(page)
+            await _click_press_tolerating_nav(
+                page, "press", step.selector, step.key,
+                step.timeout_ms)
 
         elif step.type == "navigate":
             await page.goto(

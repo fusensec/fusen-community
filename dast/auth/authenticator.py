@@ -44,6 +44,58 @@ from .steps import StepExecutor
 
 logger = logging.getLogger(__name__)
 
+# AUTH_CLICK_TIMEOUT_SUCCESS: form submit click/press can time
+# out after the login already navigated. Timeout + URL changed
+# (or intermediate title) = continue; success poll verifies.
+# Timeout + URL unchanged = re-raise.
+_SUBMIT_MIN_TIMEOUT_MS = 15000
+
+
+def _is_submit_timeout_error(e: object) -> bool:
+    name = type(e).__name__.lower()
+    return "timeout" in name or "timeout" in str(e).lower()[:200]
+
+
+async def _submit_click_press_tolerating_nav(page, kind, selector,
+                                             key=None,
+                                             timeout_ms=15000):
+    before = ""
+    try:
+        before = page.url or ""
+    except Exception:
+        pass
+    timeout = max(int(timeout_ms or 0), _SUBMIT_MIN_TIMEOUT_MS)
+    try:
+        if kind == "click":
+            await page.click(selector, timeout=timeout,
+                             no_wait_after=True)
+        else:
+            await page.press(selector, key, timeout=timeout,
+                             no_wait_after=True)
+    except Exception as e:
+        if not _is_submit_timeout_error(e):
+            raise
+        after = ""
+        try:
+            after = page.url or ""
+        except Exception:
+            pass
+        navigated = bool(after) and after != before
+        if not navigated:
+            try:
+                title = await _auth_page_title(page)
+                navigated = _auth_title_is_intermediate(title)
+            except Exception:
+                navigated = False
+        if not navigated:
+            raise
+        logger.info(
+            "Auth submit %s %r timed out but browser moved "
+            "%r -> %r; continuing, success check will verify",
+            kind, selector, before, after,
+        )
+
+
 # success-strip-helpers: whitespace/zero-width chars pasted into a
 # success URL or selector must not fail auth verification when the
 # login actually reached the success page.
@@ -338,7 +390,9 @@ class Authenticator:
 
         # Submit.
         if login.submit_selector:
-            await page.click(login.submit_selector, timeout=15000, no_wait_after=True)
+            await _submit_click_press_tolerating_nav(
+                page, "click", login.submit_selector,
+                timeout_ms=15000)
         else:
             # Press Enter in the last filled field. Most login forms
             # submit on Enter; those that don't will leave us on the
@@ -347,7 +401,9 @@ class Authenticator:
             selector = await self._find_field_selector(
                 page, last_field,
             )
-            await page.press(selector, "Enter", timeout=10000, no_wait_after=True)
+            await _submit_click_press_tolerating_nav(
+                page, "press", selector,
+                "Enter", timeout_ms=15000)
 
         # Give the server a moment.
         try:

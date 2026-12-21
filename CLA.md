@@ -1,7 +1,7 @@
 # Fusen Community Individual Contributor License Agreement
 
 > **Action required before publishing:** replace every occurrence of
-> `FusenSec` below with the legal name of the
+> `Hamed Elsheikh, operating as FusenSec` below with the legal name of the
 > maintainer / entity that will hold these rights.
 >
 > This document is a template prepared for the project. It is **not legal
@@ -10,7 +10,7 @@
 
 Thank you for contributing to Fusen Community. This Contributor License
 Agreement ("Agreement") is between you ("You" / "Contributor") and
-**FusenSec** ("Maintainer", "We", "Us").
+**Hamed Elsheikh, operating as FusenSec** ("Maintainer", "We", "Us").
 
 "Contribution" means any original work of authorship, including code,
 documentation, tests, and other material, that You intentionally submit
@@ -112,10 +112,3 @@ This Agreement is the entire agreement between You and the Maintainer
 regarding Contributions to Fusen Community. If any provision is held
 unenforceable, the remaining provisions continue in effect.
 
----
-
-*Template note for the Maintainer: fill in
-`FusenSec`, have this reviewed by a lawyer, and
-configure the pull-request checkbox and/or a CLA bot before accepting
-the first outside contribution. Contributions merged before a CLA is in
-place are not covered by it retroactively.*

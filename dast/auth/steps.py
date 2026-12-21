@@ -111,6 +111,44 @@ _EXPECT_URL_TIMEOUT_S = 60.0
 _EXPECT_LOGIN_STABLE_S = 15.0
 _EXPECT_POLL_S = 0.5
 
+# AUTH_LOADING_TITLE: while the browser loads an intermediate POST
+# endpoint, page.url still shows the login page and only the title
+# ('Loading https://.../doLogin') reveals the redirect in flight.
+# Such a title is intermediate, never wrong credentials.
+_EXPECT_INTERMEDIATE_HINTS = (
+    "dologin", "authenticate", "callback", "sso", "submit",
+    "/auth/",
+)
+
+
+async def _expect_page_title(page) -> str:
+    """Best-effort page title; '' on error/timeout (1s bound)."""
+    try:
+        result = page.title()
+        if hasattr(result, "__await__"):
+            result = await asyncio.wait_for(result, timeout=1)
+        return str(result or "")
+    except Exception:
+        return ""
+
+
+def _expect_title_is_intermediate(title: str) -> bool:
+    low = (title or "").lower()
+    return any(h in low for h in _EXPECT_INTERMEDIATE_HINTS)
+
+
+async def _expect_wait_domcontentloaded(page) -> None:
+    """Short best-effort wait so a pending navigation progresses."""
+    wait = getattr(page, "wait_for_load_state", None)
+    if wait is None:
+        return
+    try:
+        result = wait("domcontentloaded", timeout=1000)
+        if hasattr(result, "__await__"):
+            await asyncio.wait_for(result, timeout=1.5)
+    except Exception:
+        pass
+
 
 _STEP_TYPES = {
     "fill", "click", "select", "check", "press",
@@ -259,6 +297,16 @@ class StepExecutor:
                     )
                     and not _inter
                 )
+                if _loginish:
+                    # AUTH_LOADING_TITLE: URL still on login
+                    # but the title may show an intermediate
+                    # endpoint loading; that resets the
+                    # login-stable timer (see helpers above).
+                    _title = await _expect_page_title(page)
+                    if _expect_title_is_intermediate(_title):
+                        _inter = True
+                        _loginish = False
+                        await _expect_wait_domcontentloaded(page)
                 _now = _loop.time()
                 if _loginish:
                     if _login_since is None:

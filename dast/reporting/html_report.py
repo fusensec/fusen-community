@@ -128,6 +128,16 @@ class HtmlReportGenerator:
                 "reached.</b></p>"
             )
 
+        _warns = list(getattr(s, "warnings", []) or [])
+        if _warns:
+            html_parts.append(
+                "<h2>Scan warnings (partial coverage / limits)</h2><ul>"
+                + "".join(
+                    f"<li>{_esc(str(_w))}</li>" for _w in _warns
+                )
+                + "</ul>"
+            )
+
         html_parts.append("<h2>Findings</h2>")
         if not findings:
             html_parts.append("<p>No findings.</p>")

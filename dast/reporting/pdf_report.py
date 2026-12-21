@@ -825,6 +825,18 @@ class DastReportGenerator:
             story.append(Paragraph(filtered_note, s["Body"]))
             story.append(Spacer(1, 6))
 
+        _warns = list(getattr(self.summary, "warnings", []) or [])
+        if _warns:
+            story.append(Paragraph(
+                "<b>Scan warnings (partial coverage / limits):</b>",
+                s["Body"],
+            ))
+            for _w in _warns:
+                story.append(Paragraph(
+                    "- " + html_mod.escape(str(_w)), s["Body"],
+                ))
+            story.append(Spacer(1, 6))
+
         story.append(Spacer(1, 8))
 
         raw_count = getattr(

@@ -945,6 +945,12 @@ class DastScanner:
                         "keeping remaining findings unenriched",
                         budget_s, type(ex).__name__,
                     )
+                    self.warnings.append(
+                        f"LLM triage time budget exhausted after "
+                        f"{budget_s}s: remaining findings are shown "
+                        "without LLM enrichment/triage. Increase "
+                        "dast_llm_triage_budget_seconds for full triage."
+                    )
             except Exception as ex:
                 logger.debug("Parallel enrichment setup failed: %s", ex)
             finally:
@@ -1398,6 +1404,17 @@ class DastScanner:
         )
         self._pages_scanned = pages
         self.truncated = crawler.truncated
+        # timeout-warnings: propagate crawler limits to summary/GUI/report
+        for _w in getattr(crawler, "warnings", []) or []:
+            if _w not in self.warnings:
+                self.warnings.append(_w)
+        if self.truncated and not any(
+            "Crawl stopped" in _w for _w in self.warnings
+        ):
+            self.warnings.append(
+                "Crawl was truncated by a coverage limit: "
+                "results are partial."
+            )
 
         brute_ok, _ = self._taxonomy.should_run(
             "bruteforce-params", self.tech_stack, self.config,
@@ -1631,6 +1648,12 @@ class DastScanner:
             logger.warning(
                 "Throttle detected: %dms -> %dms",
                 first_med, last_med,
+            )
+            self.warnings.append(
+                "Target throttling detected (response times rose "
+                f"{first_med}ms -> {last_med}ms): timing-based "
+                "findings may be unreliable and coverage may be "
+                "reduced."
             )
 
     def _deduplicate(

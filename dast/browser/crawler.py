@@ -580,6 +580,7 @@ class Crawler:
         self.bm = browser_manager
         self.config = config
         self.truncated = False
+        self.warnings: list = []  # timeout-warnings
 
         # --- Live counters ----------------------------------------
         self.visited_count: int = 0
@@ -897,8 +898,15 @@ class Crawler:
 
         while frontier:
             if max_pages is not None and count >= max_pages:
-                logger.debug("Page cap reached (%d)", max_pages)
+                logger.warning("Page cap reached (%d)", max_pages)
                 self.truncated = True
+                self.warnings.append(
+                    f"Crawl stopped at page limit ({max_pages} pages): "
+                    f"coverage is partial; {len(frontier)} queued "
+                    "page(s) were not crawled. Increase "
+                    "target_max_pages or use a higher DAST profile "
+                    "for fuller coverage."
+                )
                 break
 
             elapsed_ms = (time.time() - started_at) * 1000
@@ -908,6 +916,14 @@ class Crawler:
                     self.config.scan_max_duration_ms,
                 )
                 self.truncated = True
+                self.warnings.append(
+                    "Crawl stopped at time limit "
+                    f"({self.config.scan_max_duration_ms // 60000} min): "
+                    f"coverage is partial; {count} page(s) crawled, "
+                    f"{len(frontier)} queued page(s) were not crawled. "
+                    "Increase scan_max_duration_ms or use a higher "
+                    "DAST profile for fuller coverage."
+                )
                 break
 
             _, _, url, depth = heapq.heappop(frontier)

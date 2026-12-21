@@ -976,5 +976,15 @@ reference. See `tests/README.md`.
 - Example auth configs use `${env:NAME}`; never put real credentials in YAML.
 - The tree has no Git history — initialise a fresh repository when publishing.
 
+<!-- fusen-cla-contributing -->
+## Contributing
+
+Contributions are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md)
+first: every outside contribution must be covered by the
+[Individual Contributor License Agreement](CLA.md) before merge, so the
+project can remain AGPL while the Maintainer also offers Fusen
+Enterprise under proprietary terms. Report security issues privately —
+see CONTRIBUTING.md — not in public issues.
+
 ## Licence
 AGPL-3.0-or-later; see `LICENSE`.

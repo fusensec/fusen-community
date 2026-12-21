@@ -325,12 +325,14 @@ async def execute_scan(scan_id: str) -> None:
 
             sast_pdf = next(
                 (p for p in all_pdfs
-                 if p.name.startswith("sast_report_")),
+                 if "sast" in p.name.lower()
+                 and "combined" not in p.name.lower()),
                 None,
             )
             dast_pdf = next(
                 (p for p in all_pdfs
-                 if p.name.startswith("dast_report_")),
+                 if "dast" in p.name.lower()
+                 and "combined" not in p.name.lower()),
                 None,
             )
             # Image scans write report-image.pdf / .json / .sarif.
@@ -346,12 +348,16 @@ async def execute_scan(scan_id: str) -> None:
             )
             sast_json = next(
                 (p for p in all_jsons
-                 if p.name.startswith("sast_report_")),
+                 if "sast" in p.name.lower()
+                 and "sbom" not in p.name.lower()
+                 and "cdx" not in p.name.lower()),
                 None,
             )
             dast_json = next(
                 (p for p in all_jsons
-                 if p.name.startswith("dast_report_")),
+                 if "dast" in p.name.lower()
+                 and "sbom" not in p.name.lower()
+                 and "cdx" not in p.name.lower()),
                 None,
             )
 
@@ -396,6 +402,18 @@ async def execute_scan(scan_id: str) -> None:
 
             pdf_key = dast_pdf_key or sast_pdf_key or pdf_key
             json_key = dast_json_key or sast_json_key or json_key
+            # Fallback: any non-correlation/combined report file
+            # (renamed outputs) still becomes the primary report.
+            if pdf_key is None:
+                _any_pdf = next((p for p in all_pdfs if 'correlation' not in p.name.lower() and 'combined' not in p.name.lower()), None)
+                if _any_pdf is not None:
+                    pdf_key = report_service.upload_report(_any_pdf, f"reports/{scan.id}/report.pdf")
+                    sast_pdf_key = sast_pdf_key or pdf_key
+            if json_key is None:
+                _any_json = next((p for p in all_jsons if 'sbom' not in p.name.lower() and 'cdx' not in p.name.lower() and 'combined' not in p.name.lower()), None)
+                if _any_json is not None:
+                    json_key = report_service.upload_report(_any_json, f"reports/{scan.id}/report.json")
+                    sast_json_key = sast_json_key or json_key
 
             # Combined scans: single Combined report is primary.
             if scan.type == ScanType.COMBINED:

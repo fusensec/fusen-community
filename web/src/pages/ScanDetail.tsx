@@ -127,8 +127,10 @@ export default function ScanDetail() {
   // explicitly said the file is missing. Older backends don't send
   // the has_* flags at all, so undefined means "assume present";
   // an explicit false from a new backend hides the button.
-  const hasPdf = scan.has_pdf !== false;
-  const hasJson = scan.has_json !== false;
+  const hasPdf = Boolean(scan.has_pdf || scan.has_sast_pdf ||
+    scan.has_dast_pdf || scan.has_combined_pdf);
+  const hasJson = Boolean(scan.has_json || scan.has_sast_json ||
+    scan.has_dast_json || scan.has_combined_json);
   const hasSarif = Boolean(scan.has_sarif);
   const hasSbom = Boolean((scan as any).has_sbom) || ["sast","sca","image","combined"].includes(String(scan.type).toLowerCase());
   const hasCorrPdf = Boolean(scan.has_correlated_pdf);
@@ -326,13 +328,15 @@ export default function ScanDetail() {
 
           {hasSplitReports ? (
             <div className="space-y-5">
-              {(hasSastPdf || hasSastJson) && (
+              {(hasSastPdf || hasSastJson ||
+                (String(scan.type).toLowerCase() === "sast" &&
+                  (hasPdf || hasJson))) && (
                 <div>
                   <p className="text-xs uppercase tracking-wide text-slate-500 mb-2">
                     SAST report
                   </p>
                   <div className="flex flex-wrap gap-3">
-                    {hasSastPdf && (
+                    {(hasSastPdf || (String(scan.type).toLowerCase() === "sast" && hasPdf)) && (
                       <button
                         onClick={() =>
                           downloadReport(scan.id, "sast-pdf", toast)
@@ -342,7 +346,7 @@ export default function ScanDetail() {
                         Download PDF
                       </button>
                     )}
-                    {hasSastJson && (
+                    {(hasSastJson || (String(scan.type).toLowerCase() === "sast" && hasJson)) && (
                       <button
                         onClick={() =>
                           downloadReport(scan.id, "sast-json", toast)
@@ -356,13 +360,15 @@ export default function ScanDetail() {
                 </div>
               )}
 
-              {(hasDastPdf || hasDastJson) && (
+              {(hasDastPdf || hasDastJson ||
+                (String(scan.type).toLowerCase() === "dast" &&
+                  (hasPdf || hasJson))) && (
                 <div>
                   <p className="text-xs uppercase tracking-wide text-slate-500 mb-2">
                     DAST report
                   </p>
                   <div className="flex flex-wrap gap-3">
-                    {hasDastPdf && (
+                    {(hasDastPdf || (String(scan.type).toLowerCase() === "dast" && hasPdf)) && (
                       <button
                         onClick={() =>
                           downloadReport(scan.id, "dast-pdf", toast)
@@ -372,7 +378,7 @@ export default function ScanDetail() {
                         Download PDF
                       </button>
                     )}
-                    {hasDastJson && (
+                    {(hasDastJson || (String(scan.type).toLowerCase() === "dast" && hasJson)) && (
                       <button
                         onClick={() =>
                           downloadReport(scan.id, "dast-json", toast)

@@ -77,8 +77,8 @@ def _parse_scan_config(raw: Optional[str]) -> dict:
 
 def _scan_to_out(scan: Scan) -> dict:
     data = ScanOut.model_validate(scan).model_dump()
-    data["has_pdf"] = bool(scan.report_pdf_key)
-    data["has_json"] = bool(scan.report_json_key)
+    data["has_pdf"] = bool(scan.report_pdf_key or scan.report_sast_pdf_key or scan.report_dast_pdf_key)
+    data["has_json"] = bool(scan.report_json_key or scan.report_sast_json_key or scan.report_dast_json_key)
     data["has_sarif"] = bool(scan.report_sarif_key)
     data["has_sbom"] = bool(getattr(scan, "report_sbom_key", None)) or str(getattr(scan.type, "value", scan.type)).lower() in ("sast", "sca", "image", "combined")
     data["has_correlated_pdf"] = bool(scan.report_correlated_pdf_key)
@@ -701,15 +701,15 @@ async def download_report(
                 f'attachment; filename="scan-{scan.id}.cdx.json"'})
 
     key_map = {
-        "pdf": scan.report_pdf_key,
-        "json": scan.report_json_key,
+        "pdf": scan.report_pdf_key or scan.report_sast_pdf_key or scan.report_dast_pdf_key,
+        "json": scan.report_json_key or scan.report_sast_json_key or scan.report_dast_json_key,
         "sarif": scan.report_sarif_key,
         "combined-pdf": scan.report_pdf_key,
         "combined-json": scan.report_json_key,
         "correlated-pdf": scan.report_correlated_pdf_key,
-        "sast-pdf": scan.report_sast_pdf_key,
+        "sast-pdf": scan.report_sast_pdf_key or scan.report_pdf_key,
         "dast-pdf": scan.report_dast_pdf_key,
-        "sast-json": scan.report_sast_json_key,
+        "sast-json": scan.report_sast_json_key or scan.report_json_key,
         "dast-json": scan.report_dast_json_key,
     }
     key = key_map.get(fmt)

@@ -34,7 +34,9 @@ from shared.verdict_policy import (
 
 from .attack_taxonomy import build_taxonomy
 from .browser.browser_manager import BrowserManager
-from .browser.crawler import Crawler, dedup_key_for_url
+from .browser.crawler import (
+    Crawler, dedup_key_for_url, build_auth_seeds,
+)
 from .checks import (
     HeaderCheck,
     CookieCheck,
@@ -508,6 +510,9 @@ class DastScanner:
             try:
                 # AUTH_OVERALL_TIMEOUT: auth failure -> anonymous warning below
                 await asyncio.wait_for(bm.apply_auth(self.auth), timeout=180)
+                self._auth_landing_url = (
+                    getattr(bm.page, "url", "") or "")
+                self._authenticated = True
                 authenticated = True
                 self.progress.finish("session established")
                 logger.info(
@@ -1335,8 +1340,27 @@ class DastScanner:
         else:
             self.progress.start("Crawling", count_only=True)
 
+        _authenticated = bool(getattr(self, "_authenticated", False))
+        _seeds = []
+        if _authenticated:
+            _success = ""
+            try:
+                _success = (
+                    self.auth.login.success_url_contains
+                    if self.auth and self.auth.login else ""
+                ) or ""
+            except Exception:
+                _success = ""
+            _seeds = build_auth_seeds(
+                getattr(self, "_auth_landing_url", ""),
+                target_url, _success,
+            )
+            logger.info(
+                "Authenticated crawl seeds: %s", _seeds,
+            )
         async for page in crawler.crawl(
             target_url, target_host, target_port,
+            seed_urls=_seeds, authenticated=_authenticated,
         ):
             pages += 1
             url = page.url
@@ -1345,6 +1369,7 @@ class DastScanner:
 
             detail = (
                 f"visited {crawler.visited_count} | "
+                f"auth {getattr(crawler, 'auth_pages_visited', 0)} | "
                 f"queued {crawler.queued} | "
                 f"{_short_url(url)}"
             )
@@ -1401,6 +1426,25 @@ class DastScanner:
         self.progress.finish(
             f"crawled {pages} pages, "
             f"{crawler.discovered} unique links"
+        )
+        for _w in getattr(crawler, "warnings", []) or []:
+            if _w not in self.warnings:
+                self.warnings.append(_w)
+        if getattr(self, "_authenticated", False) and not getattr(
+            crawler, "auth_pages_visited", 0,
+        ):
+            _w = (
+                "Authenticated session was established but the crawl "
+                "reached no authenticated pages; login-protected "
+                "coverage may be missing. Check the post-login "
+                "landing URL and session persistence."
+            )
+            if not any("no authenticated pages" in x
+                       for x in self.warnings):
+                self.warnings.append(_w)
+        logger.info(
+            "Crawl pages=%d authenticated_pages=%d",
+            pages, getattr(crawler, "auth_pages_visited", 0),
         )
         self._pages_scanned = pages
         self.truncated = crawler.truncated

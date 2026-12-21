@@ -118,6 +118,60 @@ def dedup_key_for_url(url: str) -> str:
         return url
 
 
+_LOGOUT_TOKENS = (
+    "logout", "log-out", "signout", "sign-out", "logoff", "log-off",
+)
+
+
+def is_logout_url(url: str) -> bool:
+    try:
+        path = (urlparse(url).path or "").lower()
+    except Exception:
+        return False
+    return any(tok in path for tok in _LOGOUT_TOKENS)
+
+
+def build_auth_seeds(landing_url, target_url, success_contains=""):
+    """Ordered crawl seeds for an authenticated scan.
+
+    Post-login landing first, then the configured success URL (if it
+    looks like a path/URL), then the target. Same-host only, no
+    logout/login pages, deduplicated.
+    """
+    seeds = []
+    target_host = urlparse(target_url).hostname if target_url else None
+
+    def _add(u):
+        if not u or not isinstance(u, str):
+            return
+        full = urljoin(target_url, u) if target_url else u
+        if target_host and urlparse(full).hostname != target_host:
+            return
+        if is_logout_url(full):
+            return
+        norm = normalize_url(full)
+        if norm not in seeds:
+            seeds.append(norm)
+
+    _add(landing_url)
+    if success_contains and ("/" in success_contains):
+        _add(success_contains)
+    _add(target_url)
+    return seeds
+
+
+def auth_area_prefix(landing_url):
+    """Directory prefix of the post-login landing page, e.g. /bank/."""
+    try:
+        path = urlparse(landing_url or "").path or ""
+    except Exception:
+        return ""
+    if "/" not in path:
+        return ""
+    prefix = path.rsplit("/", 1)[0] + "/"
+    return prefix if len(prefix) > 1 else ""
+
+
 def _effective_port(url: str) -> int:
     p = urlparse(url)
     if p.port:
@@ -221,7 +275,7 @@ def page_priority(url: str, depth: int) -> int:
 # Phase 2b — form submit JS
 # ---------------------------------------------------------------------
 _SUBMIT_FIRST_SAFE_FORM_JS = """
-(() => {
+((seenSignatures) => {
     const forms = Array.from(document.querySelectorAll('form'));
     if (!forms.length) return null;
 
@@ -286,6 +340,14 @@ _SUBMIT_FIRST_SAFE_FORM_JS = """
             continue;
         }
 
+        const inputNames = Array.from(
+            form.querySelectorAll('input, textarea, select')
+        ).map(i => (i.getAttribute('name') || i.id || '')
+            .toLowerCase()).sort().join(',');
+        const signature = method + '|' + action + '|' +
+            buttonText + '|' + inputNames;
+        if ((seenSignatures || []).includes(signature)) continue;
+
         const fillable = form.querySelectorAll(
             'input[type="text"], input[type="email"], ' +
             'input[type="url"], input[type="tel"], ' +
@@ -299,7 +361,7 @@ _SUBMIT_FIRST_SAFE_FORM_JS = """
         if (form.querySelector('input[type="email"]')) score += 2;
         score += Math.min(fillable.length, 3);
 
-        candidates.push({ form, submitBtn, buttonText, method, score });
+        candidates.push({ form, submitBtn, buttonText, method, score, signature });
     }
 
     if (!candidates.length) return null;
@@ -323,7 +385,7 @@ _SUBMIT_FIRST_SAFE_FORM_JS = """
     };
 
     for (const cand of candidates) {
-        const { form, submitBtn, method } = cand;
+        const { form, submitBtn, method, signature } = cand;
 
         const fillableSelector = [
             'input[type="text"]',
@@ -372,11 +434,12 @@ _SUBMIT_FIRST_SAFE_FORM_JS = """
             method: method,
             buttonText: cand.buttonText.slice(0, 40),
             score: cand.score,
+            signature: signature,
         };
     }
 
     return null;
-})();
+});
 """
 
 
@@ -596,6 +659,11 @@ class Crawler:
 
         # --- Active interaction counters --------------------------
         self.forms_submitted: int = 0
+        self._submitted_forms = set()
+        self.authenticated: bool = False
+        self.auth_pages_visited: int = 0
+        self.warnings = []
+        self._auth_prefix: str = ""
         self.buttons_clicked: int = 0
 
     # ----------------------------------------------------------------
@@ -784,7 +852,10 @@ class Crawler:
             return False
 
         try:
-            result = await page.evaluate(_SUBMIT_FIRST_SAFE_FORM_JS)
+            result = await page.evaluate(
+                _SUBMIT_FIRST_SAFE_FORM_JS,
+                sorted(self._submitted_forms),
+            )
         except Exception as e:
             logger.debug("Form submit probe failed: %s", e)
             return False
@@ -801,6 +872,11 @@ class Crawler:
             result.get("score", 0),
         )
         self.forms_submitted += 1
+        _sig = result.get("signature") or (
+            f"{result.get('method','')}|"
+            f"{result.get('action','')}|"
+            f"{result.get('buttonText','')}")
+        self._submitted_forms.add(_sig)
 
         try:
             await page.wait_for_load_state(
@@ -853,6 +929,8 @@ class Crawler:
         start_url: str,
         target_host: str,
         target_port: int | None = None,
+        seed_urls=None,
+        authenticated: bool = False,
     ) -> AsyncIterator[CrawlPage]:
         visited: Set[str] = set()
         queued: Set[str] = set()
@@ -864,25 +942,42 @@ class Crawler:
         seq = _iter_count()
         prioritize = bool(getattr(self.config, "prioritize_pages", True))
 
-        def _push(u: str, d: int) -> None:
-            prio = page_priority(u, d) if prioritize else 0
+        def _push(u: str, d: int, boost: int = 0) -> None:
+            prio = (page_priority(u, d) if prioritize else 0) + boost
             heapq.heappush(frontier, (-prio, next(seq), u, d))
 
+        self.authenticated = bool(authenticated)
+        self.auth_pages_visited = 0
+        self.warnings = []
+        seeds = [normalize_url(u) for u in (seed_urls or [])
+                 if u and not is_logout_url(u)]
+        self._auth_prefix = auth_area_prefix(seeds[0]) if seeds else ""
         start_norm = normalize_url(start_url)
-        _push(start_norm, 0)
-        queued.add(start_norm)
+        # Post-login landing first: it is the only page guaranteed to
+        # link into the authenticated area.
+        for _i, _seed in enumerate(seeds):
+            if _seed not in queued:
+                _push(_seed, 0, boost=1000 - _i)
+                queued.add(_seed)
+        if start_norm not in queued:
+            _push(start_norm, 0)
+            queued.add(start_norm)
         self.visited_urls = []
-        self.discovered = 1
+        self.discovered = len(queued)
         self.visited_count = 0
-        self.queued = 1
+        self.queued = len(frontier)
 
         # --- Umbrella Discovery ---
         try:
             hidden_urls = await self._discover_hidden_urls(start_url, target_host, target_port)
             for h_url in hidden_urls:
                 h_norm = normalize_url(h_url)
+                if is_logout_url(h_norm):
+                    continue
+                if authenticated and "/login" in h_norm.lower():
+                    continue
                 if h_norm not in queued:
-                    _push(h_norm, 1)
+                    _push(h_norm, 1, boost=-40 if authenticated else 0)
                     queued.add(h_norm)
                     self.discovered += 1
             self.queued = len(frontier)
@@ -1042,6 +1137,25 @@ class Crawler:
                     }"""
                 )
 
+                # --- Authenticated-area accounting ----------------
+                if authenticated:
+                    _path = urlparse(current_url).path or ""
+                    _has_logout = any(
+                        is_logout_url(urljoin(current_url, _l))
+                        for _l in links
+                    )
+                    if _has_logout or (
+                        self._auth_prefix
+                        and _path.startswith(self._auth_prefix)
+                    ):
+                        self.auth_pages_visited += 1
+                    elif pw_count and "login" in _path.lower():
+                        _w = ("Authenticated session may have expired: "
+                              "crawler reached a login page at "
+                              f"{current_url}.")
+                        if _w not in self.warnings:
+                            self.warnings.append(_w)
+
                 # --- Yield to scanner -----------------------------
                 yield CrawlPage(
                     url=current_url,
@@ -1090,12 +1204,19 @@ class Crawler:
                         ):
                             continue
                         nl = normalize_url(full)
+                        if is_logout_url(nl):
+                            continue
                         if nl in visited or nl in queued:
                             continue
                         lt = template_key(nl)
                         if template_count.get(lt, 0) >= max_per_template:
                             continue
-                        _push(nl, depth + 1)
+                        _boost = 60 if (
+                            authenticated and self._auth_prefix
+                            and urlparse(nl).path.startswith(
+                                self._auth_prefix)
+                        ) else 0
+                        _push(nl, depth + 1, boost=_boost)
                         queued.add(nl)
                         self.discovered += 1
                         self.queued = len(frontier)
@@ -1104,3 +1225,10 @@ class Crawler:
             except Exception as e:
                 logger.debug("Page failed: %s — %s", norm, e)
                 continue
+
+        if authenticated and not self.auth_pages_visited:
+            self.warnings.append(
+                "Authenticated session was established but the crawl "
+                "reached no authenticated pages; login-protected "
+                "coverage may be missing."
+            )

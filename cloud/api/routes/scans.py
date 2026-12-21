@@ -621,10 +621,17 @@ async def cancel_scan(
             400, f"Cannot cancel a scan in status '{scan.status.value}'.",
         )
     try:
+        from rq.command import send_stop_job_command
         from rq.job import Job
         from cloud.services.queue_service import _redis  # noqa
-        job = Job.fetch(f"scan-{scan.id}", connection=_redis())
-        job.cancel()
+        conn = _redis()
+        job = Job.fetch(f"scan-{scan.id}", connection=conn)
+        if job.is_started:
+            # job.cancel() does not stop a running job; it would keep
+            # holding its queue worker until it finishes on its own.
+            send_stop_job_command(conn, job.id)
+        else:
+            job.cancel()
     except Exception as e:
         logger.debug("RQ cancel failed: %s", e)
     scan = await scan_service.mark_cancelled(db, scan)

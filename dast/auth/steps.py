@@ -148,6 +148,14 @@ def parse_steps(raw: Any, expand_env: bool = True) -> List[StepConfig]:
             key=str(entry.get("key", "Enter")),
             timeout_ms=max(100, min(int(entry.get("timeout_ms", 5000)), 30000)),
         ))
+    # success-strip-parse-steps: clean step urls/selectors
+    # regardless of how StepConfig was constructed above
+    # (env-expansion wrappers etc. defeated line patching in v1).
+    for _step in out:
+        if _step.type in ("expect_url", "navigate"):
+            _step.url = _clean_success_url(_step.url)
+        if _step.selector:
+            _step.selector = _clean_success_selector(_step.selector)
     return out
 
 
@@ -204,7 +212,7 @@ class StepExecutor:
 
         elif step.type == "navigate":
             await page.goto(
-                step.url, wait_until="domcontentloaded", timeout=max(step.timeout_ms, 15000),
+                _clean_success_url(step.url), wait_until="domcontentloaded", timeout=max(step.timeout_ms, 15000),
             )
 
         elif step.type == "wait":

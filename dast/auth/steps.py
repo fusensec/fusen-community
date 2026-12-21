@@ -39,6 +39,31 @@ from core.exceptions import ConfigError
 logger = logging.getLogger(__name__)
 
 
+# RECORDED_CLICK_NAV_FIX: keep auth warnings short (no call-log dump)
+def _short_auth_error(e: object, limit: int = 300) -> str:
+    text = " ".join(str(e).split())
+    # Drop Playwright call log tail if present.
+    text = text.split("Call log:")[0].strip()
+    if len(text) > limit:
+        text = text[: limit - 1].rstrip() + "\u2026"
+    return text
+
+
+async def _best_effort_nav_wait(page, timeout_ms: int = 10000) -> None:
+    """Bounded wait after a no_wait_after click/press.
+
+    Returns immediately if no navigation is pending; swallows
+    timeout so a slow redirect is judged by expect_url / success
+    verification (30s), not by the click step itself.
+    """
+    try:
+        await page.wait_for_load_state(
+            "domcontentloaded", timeout=timeout_ms,
+        )
+    except Exception:
+        pass
+
+
 _ENV_PATTERN = re.compile(r"\$\{env:([A-Za-z_][A-Za-z0-9_]*)\}")
 
 
@@ -128,7 +153,7 @@ class StepExecutor:
                 await self._run_one(page, step)
             except Exception as e:
                 raise ConfigError(
-                    f"Auth step {i} ({step.type}) failed: {e}"
+                    f"Auth step {i} ({step.type}) selector={step.selector!r} failed: {_short_auth_error(e)}"
                 ) from e
 
     async def _run_one(self, page: Page, step: StepConfig) -> None:
@@ -136,7 +161,12 @@ class StepExecutor:
             await page.fill(step.selector, step.value, timeout=step.timeout_ms)
 
         elif step.type == "click":
-            await page.click(step.selector, timeout=step.timeout_ms)
+            await page.click(
+                step.selector,
+                timeout=step.timeout_ms,
+                no_wait_after=True,
+            )
+            await _best_effort_nav_wait(page)
 
         elif step.type == "select":
             await page.select_option(step.selector, step.value, timeout=step.timeout_ms)
@@ -145,7 +175,12 @@ class StepExecutor:
             await page.check(step.selector, timeout=step.timeout_ms)
 
         elif step.type == "press":
-            await page.press(step.selector, step.key, timeout=step.timeout_ms)
+            await page.press(
+                step.selector, step.key,
+                timeout=step.timeout_ms,
+                no_wait_after=True,
+            )
+            await _best_effort_nav_wait(page)
 
         elif step.type == "navigate":
             await page.goto(
@@ -161,9 +196,17 @@ class StepExecutor:
             )
 
         elif step.type == "expect_url":
-            await page.wait_for_url(
-                f"**{step.url}**", timeout=step.timeout_ms,
-            )
+            try:
+                await page.wait_for_url(
+                    f"**{step.url}**",
+                    timeout=max(step.timeout_ms, 30000),
+                )
+            except Exception as e:
+                raise ConfigError(
+                    f"expected URL containing {step.url!r} "
+                    f"within 30s; current URL {page.url!r}: "
+                    f"{_short_auth_error(e, 160)}"
+                ) from e
 
         else:
             # parse_steps already validated type, so this is

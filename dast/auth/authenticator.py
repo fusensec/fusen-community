@@ -30,6 +30,7 @@ Cookie / bearer / basic / header:
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import logging
 from typing import Optional
@@ -42,6 +43,11 @@ from .config import AuthConfig, LoginConfig
 from .steps import StepExecutor
 
 logger = logging.getLogger(__name__)
+
+# RECORDED_CLICK_NAV_FIX
+def _short_auth_error(e: object, limit: int = 300) -> str:
+    text = " ".join(str(e).split()).split("Call log:")[0].strip()
+    return text[: limit - 1].rstrip() + "\u2026" if len(text) > limit else text
 
 
 class Authenticator:
@@ -91,6 +97,11 @@ class Authenticator:
             return
 
         if login.success_url_contains:
+            # RECORDED_CLICK_NAV_FIX: slow redirect gets 30s
+            for _ in range(60):
+                if login.success_url_contains in page.url:
+                    break
+                await asyncio.sleep(0.5)
             current = page.url
             if login.success_url_contains not in current:
                 raise ConfigError(
@@ -102,12 +113,12 @@ class Authenticator:
         if login.success_selector:
             try:
                 await page.wait_for_selector(
-                    login.success_selector, timeout=5000,
+                    login.success_selector, timeout=30000,
                 )
             except Exception as e:
                 raise ConfigError(
                     f"Auth verification failed: selector "
-                    f"{login.success_selector!r} not found. {e}"
+                    f"{login.success_selector!r} not found. {_short_auth_error(e)}"
                 ) from e
 
         if (
@@ -134,7 +145,7 @@ class Authenticator:
                     len(login.steps))
         await self._executor.run_all(page, login.steps)
         try:
-            await page.wait_for_load_state("networkidle", timeout=10000)
+            await page.wait_for_load_state("domcontentloaded", timeout=30000)
         except Exception:
             pass
 
@@ -177,12 +188,12 @@ class Authenticator:
             except Exception as e:
                 raise ConfigError(
                     f"Auth: could not fill field {field!r} "
-                    f"(selector {selector!r}): {e}"
+                    f"(selector {selector!r}): {_short_auth_error(e)}"
                 ) from e
 
         # Submit.
         if login.submit_selector:
-            await page.click(login.submit_selector, timeout=15000)
+            await page.click(login.submit_selector, timeout=15000, no_wait_after=True)
         else:
             # Press Enter in the last filled field. Most login forms
             # submit on Enter; those that don't will leave us on the
@@ -191,12 +202,12 @@ class Authenticator:
             selector = await self._find_field_selector(
                 page, last_field,
             )
-            await page.press(selector, "Enter", timeout=10000)
+            await page.press(selector, "Enter", timeout=10000, no_wait_after=True)
 
         # Give the server a moment.
         try:
             await page.wait_for_load_state(
-                "networkidle", timeout=10000,
+                "domcontentloaded", timeout=30000,
             )
         except Exception:
             pass

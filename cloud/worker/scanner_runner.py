@@ -335,8 +335,11 @@ async def run_sast(
     elif only == "secrets":
         report_title = "Secrets Detection Report"
     summary = await asyncio.to_thread(
-        orch.run, str(target_dir), None, True,
-        True, None, report_title,
+        lambda: orch.run(
+            str(target_dir), output_pdf=None, write_json=True,
+            write_sarif=True, write_pdf=True,
+            report_title=report_title,
+        ),
     )
     if only:
         summary.scan_type = only.upper()

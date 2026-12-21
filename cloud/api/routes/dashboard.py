@@ -226,6 +226,26 @@ async def list_findings(
     if org_id:
         rows = [f for f in rows if id_to_scan[str(f.scan_id)].org_id == org_id]
 
+    # Collapse duplicate OPEN rows for the same persisting
+    # finding (pre-fix rescans inserted a new row each time);
+    # keep the row from the newest scan.
+    try:
+        from shared.rescan_matching import finding_key as _fk
+        _seen = {}
+        _deduped = []
+        for _f in sorted(rows, key=lambda x: str(
+                id_to_scan[str(x.scan_id)].created_at or ''),
+                reverse=True):
+            if (_f.status or 'OPEN') == 'OPEN':
+                _k = (_derived_repo(id_to_scan[str(_f.scan_id)]),
+                      _fk(_f))
+                if _k in _seen:
+                    continue
+                _seen[_k] = _f
+            _deduped.append(_f)
+        rows = _deduped
+    except Exception:
+        pass
     total = len(rows)
     items = []
     for f in rows[offset:offset + limit]:

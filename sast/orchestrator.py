@@ -293,9 +293,9 @@ class SastOrchestrator:
         output_pdf: Optional[str] = None,
         write_json: bool = True,
         write_sarif: bool = True,
-        write_pdf: bool = True,
         write_baseline_path: Optional[str] = None,
         report_title: str | None = None,
+        write_pdf: bool = True,
     ) -> ScanSummary:
         """Execute the full SAST pipeline and return the summary."""
         started = time.time()
@@ -413,6 +413,17 @@ class SastOrchestrator:
             finally:
                 self.progress.finish()
 
+        if (write_json or write_sarif) and not pdf_path:
+            # Base path for machine exports when PDF is off
+            # (combine mode) or PDF generation produced none.
+            _out = Path(self.config.report_output_dir)
+            _out.mkdir(parents=True, exist_ok=True)
+            _safe = (Path(summary.target).name
+                     .replace('.', '_').replace(':', '_')
+                     or 'target')
+            from datetime import datetime as _dt
+            pdf_path = str(_out / f"sast_report_{_safe}_"
+                           f"{_dt.now():%Y%m%d_%H%M%S}.pdf")
         if write_json and pdf_path:
             self.progress.start("Writing JSON export")
             try:

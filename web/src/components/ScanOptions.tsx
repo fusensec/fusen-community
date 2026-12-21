@@ -202,7 +202,7 @@ export default function ScanOptions({ value, onChange }: {
             password: a.password,
           },
           success: { url_contains: a.success_url || "" },
-          steps: parseRecordedSteps(a.recorded_steps) || [],
+          steps: [],
         },
       };
     }
@@ -372,58 +372,6 @@ export default function ScanOptions({ value, onChange }: {
                 <input className="input" required placeholder="Success URL contains (required, e.g. /dashboard)"
                   value={auth.success_url}
                   onChange={(e) => setAuthField("success_url", e.target.value)} />
-                <div className="mt-2 flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    className="btn-ghost text-xs"
-                    onClick={() => setShowRecorder((v) => !v)}
-                  >
-                    Record with browser
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-ghost text-xs"
-                    onClick={async () => {
-                      try {
-                        const text = await navigator.clipboard.readText();
-                        if (text) setAuthField("recorded_steps", text);
-                      } catch {
-                        setRecorderError("Clipboard read failed — paste manually.");
-                      }
-                    }}
-                  >
-                    Paste from clipboard
-                  </button>
-                </div>
-                {showRecorder && (
-                  <div className="mt-2 rounded border border-sky-900/60 bg-sky-950/30 p-3 text-[11px] leading-relaxed text-slate-300">
-                    <b>Automatic recording:</b> install the Fusen Login Recorder
-                    browser extension from <code>extensions/chrome-login-recorder/</code>
-                    (Developer mode → Load unpacked). Start recording, log in,
-                    stop, then click <b>Copy steps JSON</b> and paste here.
-                    Passwords are never recorded.
-                  </div>
-                )}
-                {recorderError && (
-                  <p className="mt-1 text-[11px] text-red-400">{recorderError}</p>
-                )}
-                <label className="label mt-2">Recorded steps (JSON, optional)</label>
-                <textarea
-                  className="input min-h-[110px] font-mono text-xs"
-                  placeholder='[{"type":"wait_for","selector":"input[name=otp]"},{"type":"fill","selector":"input[name=otp]","value":"123456"}]'
-                  value={auth.recorded_steps || ""}
-                  onChange={(e) => setAuthField("recorded_steps", e.target.value)}
-                />
-                <p className="mt-1 text-[11px] text-slate-500">
-                  Replayed after login. Types: fill, click, select, check, press,
-                  navigate, wait, wait_for, expect_url. Env vars such as
-                  {'${SCANNER_TEST_OTP}'} are expanded by the backend.
-                </p>
-                {!!auth.recorded_steps?.trim() && !parseRecordedSteps(auth.recorded_steps) && (
-                  <p className="mt-1 text-[11px] text-red-400">
-                    Invalid JSON — steps will be ignored.
-                  </p>
-                )}
 
               </>
             )}

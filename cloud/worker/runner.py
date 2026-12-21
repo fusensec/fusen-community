@@ -607,9 +607,13 @@ async def _get_scan(db: AsyncSession, scan_id: str) -> Scan | None:
 
 
 async def _reconcile_with_previous(db, scan, summary) -> tuple[int, int]:
-    """Auto-resolve findings fixed since the previous scan of the same repo."""
+    """Auto-resolve fixed findings; reuse rows for persisting ones.
+
+    Persisting findings must appear ONCE in the vulnerabilities list:
+    the previous OPEN row is moved to the current scan and refreshed
+    from the current row, and the duplicate current row is deleted.
+    """
     from datetime import datetime, timezone
-    from sqlalchemy import update
 
     if not getattr(scan, "repo_name", None):
         return 0, 0
@@ -636,19 +640,45 @@ async def _reconcile_with_previous(db, scan, summary) -> tuple[int, int]:
             FindingModel.status == "OPEN",
         )
     )).scalars().all())
-    new_count, fixed_rows = _match_rescan(current_rows, previous_rows)
-    for f in fixed_rows:
+
+    from shared.rescan_matching import plan_rescan
+    plan = plan_rescan(current_rows, previous_rows)
+
+    for old, cur in plan["persisting"]:
+        # Refresh the reused row from the current scan's finding.
+        for field in (
+            "source", "rule_id", "category", "file_path", "start_line",
+            "end_line", "url", "field_name", "severity", "confidence",
+            "confidence_score", "cvss_score", "cwe", "owasp",
+            "description", "evidence", "evidence_type", "payload",
+            "code_snippet", "impact", "mitigation", "code_patch",
+            "references", "verdict", "reasoning", "affected_urls",
+            "occurrences", "exploitation_steps", "related_rule_ids",
+            "poc_screenshot_key",
+        ):
+            if hasattr(old, field) and hasattr(cur, field):
+                setattr(old, field, getattr(cur, field))
+        old.scan_id = scan.id
+        old.status = "OPEN"
+        old.resolved_at = None
+        old.resolution_note = ""
+        await db.delete(cur)
+
+    for f in plan["fixed"]:
         f.status = "RESOLVED"
         f.resolved_at = datetime.now(timezone.utc)
         f.resolution_note = f"Fixed in scan {scan.id}"
         f.accept_reason = ""
         f.accepted_until = None
         f.accepted_by = None
-    fixed_count = len(fixed_rows)
+
+    new_count = len(plan["new"])
+    fixed_count = len(plan["fixed"])
     if summary is not None:
         summary.new_findings = new_count
         summary.fixed_findings = fixed_count
         summary.previous_scan_id = str(prev.id)
+    await db.flush()
     return new_count, fixed_count
 
 

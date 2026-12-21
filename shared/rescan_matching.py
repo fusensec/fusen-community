@@ -101,3 +101,29 @@ def match_rescan(current_rows, previous_rows):
 # Back-compat private aliases (runner/test imports).
 _finding_key = finding_key
 _match_rescan = match_rescan
+
+
+def plan_rescan(current_rows, previous_rows):
+    """Pair current findings with previous OPEN findings (multiset).
+
+    Returns dict(new=[current...], fixed=[previous...],
+    persisting=[(previous, current), ...]). Line numbers and archive
+    root folder are ignored, same identity as match_rescan.
+    """
+    prev_root = _shared_root(previous_rows)
+    curr_root = _shared_root(current_rows)
+    strip = bool(prev_root and curr_root and prev_root != curr_root
+                 and prev_root.lower() not in _SOURCE_ROOTS
+                 and curr_root.lower() not in _SOURCE_ROOTS)
+    pool = {}
+    for f in current_rows:
+        pool.setdefault(_key(f, strip), []).append(f)
+    persisting, fixed = [], []
+    for f in previous_rows:
+        bucket = pool.get(_key(f, strip))
+        if bucket:
+            persisting.append((f, bucket.pop(0)))
+        else:
+            fixed.append(f)
+    new = [f for bucket in pool.values() for f in bucket]
+    return {"new": new, "fixed": fixed, "persisting": persisting}

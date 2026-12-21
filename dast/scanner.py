@@ -509,7 +509,12 @@ class DastScanner:
             self.progress.start("Authenticating")
             try:
                 # AUTH_OVERALL_TIMEOUT: auth failure -> anonymous warning below
-                await asyncio.wait_for(bm.apply_auth(self.auth), timeout=180)
+                await asyncio.wait_for(
+                    # AUTH_VERIFY_RETRY: 300s fits two
+                    # attempts with 60s verification;
+                    # still bounded, never hangs forever.
+                    bm.apply_auth(self.auth), timeout=300,
+                )
                 self._auth_landing_url = (
                     getattr(bm.page, "url", "") or "")
                 self._authenticated = True

@@ -70,6 +70,67 @@ def _short_auth_error(e: object, limit: int = 300) -> str:
     return text[: limit - 1].rstrip() + "\u2026" if len(text) > limit else text
 
 
+
+# AUTH_VERIFY_RETRY: slow login redirects (intermediate POST
+# endpoints such as /doLogin) must not be judged as wrong
+# credentials. Poll up to 60s; fail fast only when the page is
+# stable back on a login/signin URL (genuine rejection).
+_AUTH_VERIFY_TIMEOUT_S = 60.0
+_AUTH_LOGIN_STABLE_S = 15.0
+_AUTH_POLL_S = 0.5
+_AUTH_INTERMEDIATE_HINTS = (
+    "dologin", "authenticate", "callback", "sso", "submit",
+    "/auth/",
+)
+_AUTH_LOGIN_HINTS = ("login", "signin", "sign-in")
+
+
+async def _wait_success_url(page, needle: str) -> bool:
+    """Poll until ``needle`` is in the URL (60s budget)."""
+    loop = asyncio.get_event_loop()
+    deadline = loop.time() + _AUTH_VERIFY_TIMEOUT_S
+    login_since = None
+    logged_intermediate = False
+    while True:
+        url = page.url or ""
+        if needle and needle in url:
+            return True
+        low = url.lower()
+        intermediate = any(h in low for h in _AUTH_INTERMEDIATE_HINTS)
+        loginish = (
+            any(h in low for h in _AUTH_LOGIN_HINTS)
+            and not intermediate
+        )
+        now = loop.time()
+        if intermediate and not logged_intermediate:
+            logger.info(
+                "Auth: waiting on intermediate login endpoint %s",
+                url,
+            )
+            logged_intermediate = True
+        if loginish:
+            if login_since is None:
+                login_since = now
+            elif now - login_since >= _AUTH_LOGIN_STABLE_S:
+                return False
+        else:
+            login_since = None
+        if now >= deadline:
+            return False
+        # AUTH_VERIFY_RETRY_V2: drive navigation events too;
+        # page.url alone may not change until wait_for_url
+        # observes the redirect.
+        _wait_url = getattr(page, 'wait_for_url', None)
+        if _wait_url is not None and needle and not any(
+            c in needle for c in '*?[]'
+        ):
+            try:
+                await _wait_url(f'**{needle}**', timeout=1000)
+            except Exception:
+                pass
+        await asyncio.sleep(_AUTH_POLL_S)
+
+
 class Authenticator:
     """Applies an ``AuthConfig`` to a Playwright context."""
 
@@ -133,11 +194,10 @@ class Authenticator:
             return
 
         if login.success_url_contains:
-            # RECORDED_CLICK_NAV_FIX: slow redirect gets 30s
-            for _ in range(60):
-                if login.success_url_contains in page.url:
-                    break
-                await asyncio.sleep(0.5)
+            # AUTH_VERIFY_RETRY: 60s poll, intermediate-safe
+            await _wait_success_url(
+                page, login.success_url_contains,
+            )
             current = page.url
             if login.success_url_contains not in current:
                 raise ConfigError(
@@ -149,7 +209,7 @@ class Authenticator:
         if login.success_selector:
             try:
                 await page.wait_for_selector(
-                    login.success_selector, timeout=30000,
+                    login.success_selector, timeout=60000,
                 )
             except Exception as e:
                 raise ConfigError(

@@ -106,6 +106,12 @@ def _expand_env(value: str) -> str:
     return _ENV_PATTERN.sub(_repl, value)
 
 
+# AUTH_VERIFY_RETRY: expect_url poll budget (seconds)
+_EXPECT_URL_TIMEOUT_S = 60.0
+_EXPECT_LOGIN_STABLE_S = 15.0
+_EXPECT_POLL_S = 0.5
+
+
 _STEP_TYPES = {
     "fill", "click", "select", "check", "press",
     "navigate", "wait", "wait_for", "expect_url",
@@ -224,17 +230,64 @@ class StepExecutor:
             )
 
         elif step.type == "expect_url":
-            try:
-                await page.wait_for_url(
-                    f"**{_clean_success_url(step.url)}**",
-                    timeout=max(step.timeout_ms, 30000),
+            # AUTH_VERIFY_RETRY: poll up to 60s; intermediate
+            # POST endpoints (doLogin etc.) never fail early,
+            # a page stable back on login for 15s fails fast.
+            _target = _clean_success_url(step.url)
+            _loop = asyncio.get_event_loop()
+            _deadline = _loop.time() + max(
+                step.timeout_ms / 1000, _EXPECT_URL_TIMEOUT_S,
+            )
+            _login_since = None
+            _ok = False
+            while True:
+                _url = page.url or ''
+                if _target and _target in _url:
+                    _ok = True
+                    break
+                _low = _url.lower()
+                _inter = any(
+                    h in _low for h in (
+                        'dologin', 'authenticate', 'callback',
+                        'sso', 'submit', '/auth/',
+                    )
                 )
-            except Exception as e:
+                _loginish = (
+                    any(
+                        h in _low
+                        for h in ('login', 'signin', 'sign-in')
+                    )
+                    and not _inter
+                )
+                _now = _loop.time()
+                if _loginish:
+                    if _login_since is None:
+                        _login_since = _now
+                    elif _now - _login_since >= _EXPECT_LOGIN_STABLE_S:
+                        break
+                else:
+                    _login_since = None
+                if _now >= _deadline:
+                    break
+                # AUTH_VERIFY_RETRY_V2: drive navigation
+                # events too; page.url alone may not change
+                # until wait_for_url observes the redirect.
+                _wait_url = getattr(page, 'wait_for_url', None)
+                if _wait_url is not None and _target and not any(
+                    c in _target for c in '*?[]'
+                ):
+                    try:
+                        await _wait_url(
+                            f'**{_target}**', timeout=1000,
+                        )
+                    except Exception:
+                        pass
+                await asyncio.sleep(_EXPECT_POLL_S)
+            if not _ok:
                 raise ConfigError(
-                    f"expected URL containing {step.url!r} "
-                    f"within 30s; current URL {page.url!r}: "
-                    f"{_short_auth_error(e, 160)}"
-                ) from e
+                    f'expected URL containing {step.url!r} '
+                    f'within 60s; current URL {page.url!r}'
+                )
 
         else:
             # parse_steps already validated type, so this is

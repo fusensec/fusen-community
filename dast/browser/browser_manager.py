@@ -444,9 +444,59 @@ class BrowserManager:
                 "BrowserManager.apply_auth requires a launched "
                 "browser with an open page."
             )
-        authenticator = Authenticator(auth_config)
-        await authenticator.apply(self._page, self._context)
-        await authenticator.verify(self._page)
+        # AUTH_VERIFY_RETRY: slow login redirects made a single
+        # attempt flaky (form normal stuck on /doLogin, recorded
+        # normal stuck on login.jsp, quick worked). Retry the whole
+        # form/recorded auth once with fresh cookies/page; wrong
+        # credentials still fail after attempt 2.
+        _auth_type = str(
+            getattr(auth_config, "type", "") or ""
+        ).lower()
+        _attempts = 2 if _auth_type in ("form", "recorded") else 1
+        _last_exc = None
+        for _attempt in range(1, _attempts + 1):
+            try:
+                authenticator = Authenticator(auth_config)
+                await authenticator.apply(
+                    self._page, self._context,
+                )
+                await authenticator.verify(self._page)
+                if _attempt > 1:
+                    logger.info(
+                        "Auth succeeded on attempt %d/%d",
+                        _attempt, _attempts,
+                    )
+                return
+            except Exception as _e:
+                _last_exc = _e
+                _title = ""
+                try:
+                    _title = await asyncio.wait_for(
+                        self._page.title(), timeout=2,
+                    )
+                except Exception:
+                    pass
+                logger.warning(
+                    "Auth attempt %d/%d failed: final URL %r "
+                    "title %r error %s",
+                    _attempt, _attempts,
+                    getattr(self._page, "url", ""),
+                    " ".join(str(_title).split())[:120],
+                    " ".join(str(_e).split())[:300],
+                )
+                if _attempt < _attempts:
+                    try:
+                        await self._context.clear_cookies()
+                    except Exception:
+                        pass
+                    try:
+                        await self._page.goto(
+                            "about:blank", timeout=5000,
+                        )
+                    except Exception:
+                        pass
+                    await asyncio.sleep(2)
+        raise _last_exc
 
     # ----------------------------------------------------------------
     async def capture_screenshot(self) -> Optional[str]:

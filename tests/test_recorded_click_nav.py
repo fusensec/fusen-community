@@ -28,7 +28,9 @@ class _Page:
         self.waits.append((state, timeout))
 
     async def wait_for_url(self, pattern, timeout=None):
-        assert timeout is not None and timeout >= 30000, timeout
+        # AUTH_VERIFY_RETRY_V2: expect_url polls wait_for_url
+        # with short timeouts now, not one 30s wait.
+        assert timeout is not None and timeout >= 500, timeout
         # Simulate slow redirect completing within the 30s budget.
         await asyncio.sleep(0)
         self.url = getattr(self, "_pending", self.url)

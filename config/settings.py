@@ -716,6 +716,7 @@ def load_dast_config(path: str | Path) -> DastConfig:
     scan_max_duration_ms = int(
         crawl.get("scan_max_duration_ms", 2_400_000)
     )
+    scan_max_duration_ms = min(scan_max_duration_ms, 5_400_000)  # <=90min, under RQ 2h
     if target_max_pages == 0 and scan_max_duration_ms <= 0:
         raise ConfigError(
             "crawl.scan_max_duration_ms must be > 0 when "

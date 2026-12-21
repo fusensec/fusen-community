@@ -144,7 +144,7 @@ class Authenticator:
         assert login is not None
 
         logger.info("Auth: navigating to %s", login.url)
-        await page.goto(login.url, wait_until="domcontentloaded")
+        await page.goto(login.url, wait_until="domcontentloaded", timeout=30000)
 
         # Read CSRF token from the page, if configured.
         if login.csrf_selector and login.csrf_field:
@@ -173,7 +173,7 @@ class Authenticator:
         for field, value in login.fields.items():
             selector = await self._find_field_selector(page, field)
             try:
-                await page.fill(selector, value)
+                await page.fill(selector, value, timeout=10000)
             except Exception as e:
                 raise ConfigError(
                     f"Auth: could not fill field {field!r} "
@@ -182,7 +182,7 @@ class Authenticator:
 
         # Submit.
         if login.submit_selector:
-            await page.click(login.submit_selector)
+            await page.click(login.submit_selector, timeout=15000)
         else:
             # Press Enter in the last filled field. Most login forms
             # submit on Enter; those that don't will leave us on the
@@ -191,7 +191,7 @@ class Authenticator:
             selector = await self._find_field_selector(
                 page, last_field,
             )
-            await page.press(selector, "Enter")
+            await page.press(selector, "Enter", timeout=10000)
 
         # Give the server a moment.
         try:

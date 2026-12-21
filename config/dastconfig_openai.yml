@@ -31,7 +31,7 @@ crawl:
   form_submit_timeout_ms: 15000
   baseline_timeout_ms: 12000
   spa_render_wait_ms: 800
-  scan_max_duration_ms: 240000000
+  scan_max_duration_ms: 2400000
 
   # --- Request rate ------------------------------------------------
   # Shared token-bucket limiter throttles every outbound request

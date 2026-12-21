@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from cloud.db.enums import ScanStatus, ScanType, SourceType
 from cloud.db.models.scan import Scan
 from cloud.db.models.user import User
+from cloud.services.scan_reconcile import is_stale_running
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +87,24 @@ async def rollback_scan(db: AsyncSession, scan: Scan) -> None:
         raise
 
 
+async def _reconcile_stale_running(db: AsyncSession, scans) -> None:
+    """Mark orphaned RUNNING scans TIMEOUT (worker killed by RQ timeout)."""
+    now = datetime.now(timezone.utc)
+    changed = False
+    for scan in scans:
+        if is_stale_running(scan.status, scan.started_at, now):
+            scan.status = ScanStatus.TIMEOUT
+            scan.finished_at = now
+            scan.error_message = (
+                "Scan timed out: worker job exceeded the 2-hour limit "
+                "and was terminated."
+            )
+            changed = True
+            logger.warning("Reconciled stale RUNNING scan %s to TIMEOUT", scan.id)
+    if changed:
+        await db.commit()
+
+
 async def list_user_scans(
     db: AsyncSession,
     user_id: UUID,
@@ -109,6 +128,7 @@ async def list_user_scans(
         .where(*cond)
     )
     rows = list((await db.execute(q)).scalars().all())
+    await _reconcile_stale_running(db, rows)
     total = int((await db.execute(total_q)).scalar_one())
     return rows, total
 
@@ -119,7 +139,10 @@ async def get_user_scan(
     q = select(Scan).where(
         Scan.id == scan_id, Scan.user_id == user_id,
     )
-    return (await db.execute(q)).scalar_one_or_none()
+    scan = (await db.execute(q)).scalar_one_or_none()
+    if scan is not None:
+        await _reconcile_stale_running(db, [scan])
+    return scan
 
 
 async def mark_cancelled(db: AsyncSession, scan: Scan) -> Scan:

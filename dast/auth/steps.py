@@ -101,7 +101,7 @@ def parse_steps(raw: Any, expand_env: bool = True) -> List[StepConfig]:
             value=(_expand_env(str(entry.get("value", ""))) if expand_env else str(entry.get("value", ""))),
             url=(_expand_env(str(entry.get("url", ""))) if expand_env else str(entry.get("url", ""))),
             key=str(entry.get("key", "Enter")),
-            timeout_ms=int(entry.get("timeout_ms", 5000)),
+            timeout_ms=max(100, min(int(entry.get("timeout_ms", 5000)), 30000)),
         ))
     return out
 
@@ -112,6 +112,13 @@ class StepExecutor:
     async def run_all(
         self, page: Page, steps: List[StepConfig],
     ) -> None:
+        # AUTH_STEPS_DEADLINE: recorded/form replay cannot hang forever
+        try:
+            await asyncio.wait_for(self._run_all_inner(page, steps), timeout=120)
+        except asyncio.TimeoutError as e:
+            raise ConfigError('Auth steps timed out after 120s') from e
+
+    async def _run_all_inner(self, page, steps) -> None:
         for i, step in enumerate(steps, 1):
             logger.debug(
                 "Auth step %d/%d: %s selector=%r",
@@ -126,27 +133,27 @@ class StepExecutor:
 
     async def _run_one(self, page: Page, step: StepConfig) -> None:
         if step.type == "fill":
-            await page.fill(step.selector, step.value)
+            await page.fill(step.selector, step.value, timeout=step.timeout_ms)
 
         elif step.type == "click":
-            await page.click(step.selector)
+            await page.click(step.selector, timeout=step.timeout_ms)
 
         elif step.type == "select":
-            await page.select_option(step.selector, step.value)
+            await page.select_option(step.selector, step.value, timeout=step.timeout_ms)
 
         elif step.type == "check":
-            await page.check(step.selector)
+            await page.check(step.selector, timeout=step.timeout_ms)
 
         elif step.type == "press":
-            await page.press(step.selector, step.key)
+            await page.press(step.selector, step.key, timeout=step.timeout_ms)
 
         elif step.type == "navigate":
             await page.goto(
-                step.url, wait_until="domcontentloaded",
+                step.url, wait_until="domcontentloaded", timeout=max(step.timeout_ms, 15000),
             )
 
         elif step.type == "wait":
-            await asyncio.sleep(step.timeout_ms / 1000)
+            await asyncio.sleep(min(step.timeout_ms, 10000) / 1000)
 
         elif step.type == "wait_for":
             await page.wait_for_selector(

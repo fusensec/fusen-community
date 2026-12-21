@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from io import BytesIO
 from urllib.parse import urlparse
 from typing import Optional
 from uuid import UUID
@@ -718,7 +719,6 @@ async def download_report(
             404, f"No {fmt.upper()} report available for this scan.",
         )
 
-    from io import BytesIO
     from cloud.settings import get_settings
     try:
         data = storage_service.download_bytes(

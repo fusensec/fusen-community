@@ -506,7 +506,8 @@ class DastScanner:
         if self.auth is not None:
             self.progress.start("Authenticating")
             try:
-                await bm.apply_auth(self.auth)
+                # AUTH_OVERALL_TIMEOUT: auth failure -> anonymous warning below
+                await asyncio.wait_for(bm.apply_auth(self.auth), timeout=180)
                 authenticated = True
                 self.progress.finish("session established")
                 logger.info(

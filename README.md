@@ -319,6 +319,14 @@ copied. Full details: `cloud/deploy/docker-only/README.md`.
 | CLI scanner | 4 vCPU | 8 GB (16 GB for large DAST) | 20 GB free | Python 3.10-3.13, Playwright Chromium |
 | Docker / self-hosted | 4 vCPU | 8 GB | 30 GB free | Docker Engine 24+, Docker Compose v2 |
 
+> **LLM/Ollama is not included in the specs above.** Those are the base
+> Fusen requirements (scanner, API, web, database); scans work without an
+> LLM, with evidence-only findings. If Ollama runs on the same host, add
+> the model's RAM/VRAM on top (about 5 GB for an 8B model, 10-12 GB for
+> 16B Q4). A small GPU (for example 2 GB VRAM) will make LLM triage slow
+> and lengthen scans; a separate Ollama host is recommended for normal
+> or comprehensive DAST.
+
 Network requirements: outbound HTTPS for vulnerability databases (Trivy), Semgrep registry (Pro/registry packs), SMTP provider and any LLM endpoint. In air-gapped mode use `SCANNER_AIRGAP=true` and pre-load databases. Ports used by the stack: `3000` (web, public), `8000` (API, internal), `5432` (Postgres), `6379` (Redis), `9000` (MinIO) — only `3000` should be exposed publicly behind TLS.
 
 ## Setup from source

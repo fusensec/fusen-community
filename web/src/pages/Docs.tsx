@@ -411,6 +411,14 @@ Fix: use parameterized queries and server-side validation`}</Code>
           </tbody>
         </table>
         <P>
+          LLM/Ollama is not included in the specs above. Those are the base
+          Fusen requirements; scans work without an LLM, with evidence-only
+          findings. If Ollama runs on the same host, add the model RAM/VRAM
+          on top (about 5 GB for an 8B model, 10-12 GB for 16B Q4). A small
+          GPU (for example 2 GB VRAM) will make LLM triage slow; a separate
+          Ollama host is recommended for normal or comprehensive DAST.
+        </P>
+        <P>
           Outbound HTTPS is needed for the Trivy database, Semgrep registry packs,
           SMTP and any LLM endpoint. Air-gapped deployments use
           <code className="text-sky-300">SCANNER_AIRGAP=true</code> and pre-loaded

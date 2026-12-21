@@ -45,6 +45,26 @@ from .steps import StepConfig, parse_steps
 
 logger = logging.getLogger(__name__)
 
+# success-strip-helpers: whitespace/zero-width chars pasted into a
+# success URL or selector must not fail auth verification when the
+# login actually reached the success page.
+_ZERO_WIDTH_CHARS = "\u200b\u200c\u200d\ufeff"
+
+
+def _clean_success_url(value) -> str:
+    """Remove all whitespace/zero-width chars from a URL fragment."""
+    return "".join(
+        ch for ch in str(value or "")
+        if not ch.isspace() and ch not in _ZERO_WIDTH_CHARS
+    )
+
+
+def _clean_success_selector(value) -> str:
+    """Strip a selector's ends and remove zero-width chars."""
+    return "".join(
+        ch for ch in str(value or "") if ch not in _ZERO_WIDTH_CHARS
+    ).strip()
+
 
 # ====================================================================
 # Supported auth types
@@ -230,13 +250,13 @@ def _parse_login(raw: Any) -> Optional[LoginConfig]:
         raise ConfigError("auth.login.url is required.")
     success_raw = raw.get("success", {}) or {}
     steps = parse_steps(raw.get("steps", []) or [])
-    success_url = str(success_raw.get("url_contains", "")).strip()
-    success_selector = str(success_raw.get("selector", "")).strip()
+    success_url = _clean_success_url(success_raw.get("url_contains", ""))
+    success_selector = _clean_success_selector(success_raw.get("selector", ""))
     if not success_url and not success_selector:
         # Extension recordings end with an expect_url step: use it.
         for step in steps:
             if step.type == "expect_url" and step.url:
-                success_url = step.url
+                success_url = _clean_success_url(step.url)
     if not success_url and not success_selector:
         raise ConfigError(
             "auth.login.success is required for form/recorded auth: "
@@ -287,12 +307,12 @@ def _parse_recorded(raw: Any, password: str) -> LoginConfig:
     else:
         steps = parse_steps(raw_steps)  # expands ${env:FUSEN_PASS} or raises
     success_raw = raw.get("success", {}) or {}
-    success_url = str(success_raw.get("url_contains", "")).strip()
-    success_selector = str(success_raw.get("selector", "")).strip()
+    success_url = _clean_success_url(success_raw.get("url_contains", ""))
+    success_selector = _clean_success_selector(success_raw.get("selector", ""))
     if not success_url and not success_selector:
         for step in steps:
             if step.type == "expect_url" and step.url:
-                success_url = step.url
+                success_url = _clean_success_url(step.url)
     if not success_url and not success_selector:
         raise ConfigError(
             "auth.login.success is required for recorded auth: set "

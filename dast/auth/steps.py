@@ -38,6 +38,26 @@ from core.exceptions import ConfigError
 
 logger = logging.getLogger(__name__)
 
+# success-strip-helpers: whitespace/zero-width chars pasted into a
+# success URL or selector must not fail auth verification when the
+# login actually reached the success page.
+_ZERO_WIDTH_CHARS = "\u200b\u200c\u200d\ufeff"
+
+
+def _clean_success_url(value) -> str:
+    """Remove all whitespace/zero-width chars from a URL fragment."""
+    return "".join(
+        ch for ch in str(value or "")
+        if not ch.isspace() and ch not in _ZERO_WIDTH_CHARS
+    )
+
+
+def _clean_success_selector(value) -> str:
+    """Strip a selector's ends and remove zero-width chars."""
+    return "".join(
+        ch for ch in str(value or "") if ch not in _ZERO_WIDTH_CHARS
+    ).strip()
+
 
 # RECORDED_CLICK_NAV_FIX: keep auth warnings short (no call-log dump)
 def _short_auth_error(e: object, limit: int = 300) -> str:
@@ -122,7 +142,7 @@ def parse_steps(raw: Any, expand_env: bool = True) -> List[StepConfig]:
             )
         out.append(StepConfig(
             type=step_type,
-            selector=str(entry.get("selector", "")),
+            selector=_clean_success_selector(entry.get("selector", "")),
             value=(_expand_env(str(entry.get("value", ""))) if expand_env else str(entry.get("value", ""))),
             url=(_expand_env(str(entry.get("url", ""))) if expand_env else str(entry.get("url", ""))),
             key=str(entry.get("key", "Enter")),
@@ -198,7 +218,7 @@ class StepExecutor:
         elif step.type == "expect_url":
             try:
                 await page.wait_for_url(
-                    f"**{step.url}**",
+                    f"**{_clean_success_url(step.url)}**",
                     timeout=max(step.timeout_ms, 30000),
                 )
             except Exception as e:

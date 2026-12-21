@@ -201,7 +201,7 @@ export default function ScanOptions({ value, onChange }: {
             username: a.username,
             password: a.password,
           },
-          success: { url_contains: a.success_url || "" },
+          success: { url_contains: (a.success_url || "").trim() },
           steps: [],
         },
       };

@@ -44,6 +44,26 @@ from .steps import StepExecutor
 
 logger = logging.getLogger(__name__)
 
+# success-strip-helpers: whitespace/zero-width chars pasted into a
+# success URL or selector must not fail auth verification when the
+# login actually reached the success page.
+_ZERO_WIDTH_CHARS = "\u200b\u200c\u200d\ufeff"
+
+
+def _clean_success_url(value) -> str:
+    """Remove all whitespace/zero-width chars from a URL fragment."""
+    return "".join(
+        ch for ch in str(value or "")
+        if not ch.isspace() and ch not in _ZERO_WIDTH_CHARS
+    )
+
+
+def _clean_success_selector(value) -> str:
+    """Strip a selector's ends and remove zero-width chars."""
+    return "".join(
+        ch for ch in str(value or "") if ch not in _ZERO_WIDTH_CHARS
+    ).strip()
+
 # RECORDED_CLICK_NAV_FIX
 def _short_auth_error(e: object, limit: int = 300) -> str:
     text = " ".join(str(e).split()).split("Call log:")[0].strip()
@@ -57,6 +77,22 @@ class Authenticator:
         if not config.is_configured():
             raise ConfigError("Authenticator requires a configured AuthConfig.")
         self.config = config
+        # success-strip-normalize: clean success indicators and
+        # steps even when the config bypassed the parser (GUI payload
+        # built directly, programmatic construction).
+        _login = getattr(config, "login", None)
+        if _login is not None:
+            _login.success_url_contains = _clean_success_url(
+                getattr(_login, "success_url_contains", "")
+            )
+            _login.success_selector = _clean_success_selector(
+                getattr(_login, "success_selector", "")
+            )
+            for _step in getattr(_login, "steps", []) or []:
+                if getattr(_step, "type", "") in ("expect_url", "navigate"):
+                    _step.url = _clean_success_url(getattr(_step, "url", ""))
+                if getattr(_step, "selector", ""):
+                    _step.selector = _clean_success_selector(_step.selector)
         self._executor = StepExecutor()
 
     # ----------------------------------------------------------------

@@ -280,15 +280,15 @@ Source archive uploads have no size limit in this edition
 
 ## Fast installation
 
-### CLI via pip (from Git — PyPI package not yet published)
+### CLI via pip (PyPI Alpha)
 
 ```bash
-pip install "git+https://github.com/fusensec/fusen-community.git"
+pip install "fusen-community==0.1.0a3"
 fusen --help
 # or: python main.py --help
 ```
-A PyPI release (`pip install fusen-community`) is planned but not published
-yet; install from Git or a source checkout until it is announced. To build a
+Alpha is on PyPI; pin the exact version above (do not use `--pre`, which
+can pull prerelease dependencies). Git/source install also works. To build a
 wheel yourself from a checkout:
 ```bash
 pip install build
@@ -362,7 +362,7 @@ python -m pip install -e ".[enhancements]"
 ```
 
 `pyproject.toml` is the authoritative package definition used by
-`pip install -e .` (PyPI package not yet published).
+`pip install -e .` (or the pinned PyPI Alpha above).
 
 ### 1. Prerequisites
 - Python 3.11+

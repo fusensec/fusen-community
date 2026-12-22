@@ -425,8 +425,8 @@ Fix: use parameterized queries and server-side validation`}</Code>
           databases. Only port 3000 (web) should be public; API 8000, Postgres
           5432, Redis 6379 and MinIO 9000 stay internal.
         </P>
-        <Code>{`# Install from Git (PyPI not yet published)
-pip install "git+https://github.com/fusensec/fusen-community.git"
+        <Code>{`# Install PyPI Alpha (exact pin, no --pre)
+pip install "fusen-community==0.1.0a3"
 playwright install chromium
 fusen --version
 

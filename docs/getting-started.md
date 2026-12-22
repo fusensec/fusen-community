@@ -6,8 +6,8 @@ Chromium) are installed by `fusen setup` — see [cli.md](cli.md).
 `requirements-cloud.txt` is cloud-stack only, not needed for CLI. Docker is the easiest path for
 the web UI — see [deployment-docker.md](deployment-docker.md).
 
-> Release channels: PyPI (`fusen-community`) and GHCR images are the planned
-> release channels; until a release is announced, install from a Git clone.
+> PyPI Alpha: `pip install "fusen-community==0.1.0a3"` (exact pin, no `--pre`).
+> GHCR images are not public yet; Docker users build from a Git clone.
 
 ```bash
 git clone https://github.com/fusensec/fusen-community.git

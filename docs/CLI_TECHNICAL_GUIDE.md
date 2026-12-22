@@ -1,7 +1,7 @@
 # Fusen Community — CLI technical guide
 
 Audience: developers extending the scanner and security engineers running it.
-This describes the installed CLI (from Git/source; PyPI not yet published) and the
+This describes the installed CLI (PyPI Alpha or Git/source) and the
 source tree; both behave identically.
 
 ---
@@ -9,7 +9,7 @@ source tree; both behave identically.
 ## 1. Install and entry points
 
 ```bash
-pip install "git+https://github.com/fusensec/fusen-community.git"
+pip install "fusen-community==0.1.0a3"
 fusen --help
 ```
 

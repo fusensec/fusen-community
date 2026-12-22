@@ -283,7 +283,7 @@ Source archive uploads have no size limit in this edition
 ### CLI via pip (PyPI Alpha)
 
 ```bash
-pip install "fusen-community==0.1.0a3"
+pip install "fusen-community==0.1.0a4"
 fusen --help
 # or: python main.py --help
 ```

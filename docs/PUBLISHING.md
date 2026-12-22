@@ -32,7 +32,7 @@ git push -u origin main
 `ghcr.io/fusensec/fusen-community-{api,web,worker}` tagged with the git tag,
 `alpha` and `latest` (linux/amd64), plus PyPI via Trusted Publishing
 (environment `pypi`). Commit the workflow BEFORE tagging. After the first
-successful run make GHCR packages public and update README install claims. (Done for v0.1.0-alpha.3: GHCR public, PyPI 0.1.0a3 live.)
+successful run make GHCR packages public and update README install claims. (Done for v0.1.0-alpha.3: GHCR public, PyPI 0.1.0a4 live.)
 
 ## 2. Build & publish the pip package
 

@@ -9,7 +9,7 @@ source tree; both behave identically.
 ## 1. Install and entry points
 
 ```bash
-pip install "fusen-community==0.1.0a3"
+pip install "fusen-community==0.1.0a4"
 fusen --help
 ```
 

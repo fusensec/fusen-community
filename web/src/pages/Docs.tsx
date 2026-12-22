@@ -426,7 +426,7 @@ Fix: use parameterized queries and server-side validation`}</Code>
           5432, Redis 6379 and MinIO 9000 stay internal.
         </P>
         <Code>{`# Install PyPI Alpha (exact pin, no --pre)
-pip install "fusen-community==0.1.0a3"
+pip install "fusen-community==0.1.0a4"
 playwright install chromium
 fusen --version
 

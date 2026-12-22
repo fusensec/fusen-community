@@ -388,21 +388,92 @@ def run_doctor(args) -> int:
     return EXIT_OK if ok else EXIT_THRESHOLD
 
 
+
+# SETUP_PARTIAL_SARIF: helpers (pure, unit-tested)
+def _run_setup_steps(steps):
+    """Run every (name, callable) step; collect failures, never stop early."""
+    failures=[]
+    for name, fn in steps:
+        try:
+            rc=fn()
+        except Exception as e:
+            print(f"setup: {name} FAILED: {e}"); failures.append(name); continue
+        if rc:
+            print(f"setup: {name} FAILED (exit {rc})"); failures.append(name)
+        else:
+            print(f"setup: {name} ok")
+    return failures
+
+def _sast_format_flags(formats):
+    fmts=set(formats or {"pdf"})
+    return {"write_pdf":"pdf" in fmts,"write_json":"json" in fmts,
+            "write_sarif":"sarif" in fmts}
+
+def _incomplete_warnings(warnings):
+    keys=("unavailable","failed","not found","missing")
+    return [w for w in (warnings or []) if any(k in str(w).lower() for k in keys)]
+
+def _install_binary_tool(name, version, asset_by_platform, repo):
+    """Download pinned release binary to ~/.local/bin; skip if present."""
+    import platform, shutil, tarfile, tempfile, urllib.request
+    if shutil.which(name) or (Path.home()/".local"/"bin"/name).exists():
+        print(f"{name} already installed"); return 0
+    key=(platform.system().lower(), platform.machine().lower())
+    asset=asset_by_platform.get(key)
+    if not asset:
+        print(f"{name}: no prebuilt asset for {key}; install manually"); return 1
+    url=f"https://github.com/{repo}/releases/download/v{version}/{asset}"
+    dest_dir=Path.home()/".local"/"bin"; dest_dir.mkdir(parents=True,exist_ok=True)
+    print(f"downloading {name} {version}...")
+    with tempfile.TemporaryDirectory() as td:
+        archive=Path(td)/asset
+        urllib.request.urlretrieve(url, archive)
+        with tarfile.open(archive) as tf:
+            member=next((m for m in tf.getmembers()
+                         if Path(m.name).name==name and m.isfile()),None)
+            if member is None:
+                print(f"{name}: binary not in archive"); return 1
+            src=tf.extractfile(member)
+            (dest_dir/name).write_bytes(src.read())
+    (dest_dir/name).chmod(0o755)
+    print(f"{name} installed to {dest_dir/name}")
+    return 0
+
 def run_setup(args) -> int:
+    # SETUP_PARTIAL_SARIF: binaries/pip first, Chromium last; a failure
+    # in one step never blocks the rest. Exit nonzero at end if any failed.
     import subprocess
-    pkgs = ["semgrep"] + (["bandit", "checkov"] if _EDITION == "enterprise" else [])
-    print(f"pip installing: {' '.join(pkgs)}")
-    rc = subprocess.run([sys.executable, "-m", "pip", "install", *pkgs]).returncode
-    if rc:
-        return rc
-    print("installing Playwright Chromium (DAST browser)...")
-    rc = subprocess.run([sys.executable, "-m", "playwright",
-                         "install", "chromium"]).returncode
-    if rc:
-        return rc
+    pkgs=["semgrep"]+(["bandit","checkov"] if _EDITION=="enterprise" else [])
+    def _pip():
+        print(f"pip installing: {' '.join(pkgs)}")
+        return subprocess.run([sys.executable,"-m","pip","install",*pkgs]).returncode
+    def _trivy():
+        return _install_binary_tool("trivy","0.71.2",{
+            ("linux","x86_64"):"trivy_0.71.2_Linux-64bit.tar.gz",
+            ("linux","aarch64"):"trivy_0.71.2_Linux-ARM64.tar.gz",
+            ("darwin","x86_64"):"trivy_0.71.2_macOS-64bit.tar.gz",
+            ("darwin","arm64"):"trivy_0.71.2_macOS-ARM64.tar.gz",
+        },"aquasecurity/trivy")
+    def _gitleaks():
+        return _install_binary_tool("gitleaks","8.21.2",{
+            ("linux","x86_64"):"gitleaks_8.21.2_linux_x64.tar.gz",
+            ("linux","aarch64"):"gitleaks_8.21.2_linux_arm64.tar.gz",
+            ("darwin","x86_64"):"gitleaks_8.21.2_darwin_x64.tar.gz",
+            ("darwin","arm64"):"gitleaks_8.21.2_darwin_arm64.tar.gz",
+        },"gitleaks/gitleaks")
+    def _chromium():
+        print("installing Playwright Chromium (DAST browser)...")
+        return subprocess.run([sys.executable,"-m","playwright",
+                               "install","chromium"]).returncode
+    failures=_run_setup_steps([("pip tools",_pip),("trivy",_trivy),
+                               ("gitleaks",_gitleaks),("chromium",_chromium)])
+    if failures:
+        print(f"setup: INCOMPLETE — failed: {', '.join(failures)}. "
+              "Other tools were still installed; fix the failure and "
+              "re-run `fusen setup`, then `fusen doctor`.")
+        return EXIT_THRESHOLD
     print("setup: complete — run `fusen doctor`")
     return EXIT_OK
-
 
 def run_init(args) -> int:
     out = Path(args.output or "fusen.yaml")
@@ -679,8 +750,7 @@ def run_sast(
     summary = orchestrator.run(
         target=args.target,
         output_pdf=args.output,
-        write_json=True,
-        write_sarif=False,  # single combined report only
+        **_sast_format_flags(getattr(args, "format", None)),  # SETUP_PARTIAL_SARIF exact formats
         write_baseline_path=getattr(args, "write_baseline", None),
     )
 
@@ -694,7 +764,7 @@ def run_sast(
         console.print(f"[bold]SBOM:[/bold] {_out} ({len(_comps)} components)")
     lines = [
         f"[bold]Target:[/bold] {summary.target}",
-        f"[bold]Findings:[/bold] {summary.total_findings}",
+        f"[bold]Findings:[/bold] {len(orchestrator._findings_for_machine_export(summary)) if hasattr(orchestrator, '_findings_for_machine_export') else summary.total_findings}",
         f"[bold]True positives:[/bold] "
         f"{summary.verdict_counts.get('TRUE_POSITIVE', 0)}",
         f"[bold]Duration:[/bold] {summary.duration_seconds:.1f}s",
@@ -715,6 +785,11 @@ def run_sast(
         title="SAST Complete",
         border_style="cyan",
     ))
+    _inc=_incomplete_warnings(getattr(summary,"warnings",[]))
+    for _w in _inc: console.print(f"[bold yellow]Incomplete scan:[/bold yellow] {_w}")
+    if _inc and not summary.threshold_hit:
+        console.print("[bold yellow]Scan incomplete (missing/failed tool); exiting nonzero. Run `fusen setup` then `fusen doctor`.[/bold yellow]")
+        return EXIT_THRESHOLD
     return _threshold_exit_code(summary, args, "SAST")
 
 

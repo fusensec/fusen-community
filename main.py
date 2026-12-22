@@ -67,7 +67,7 @@ def _get_version() -> str:
             return _pkg_version(name)
         except PackageNotFoundError:
             continue
-    return "0.1.0"
+    return "0.1.0a1"
 
 from rich.console import Console
 from rich.panel import Panel

@@ -26,6 +26,14 @@ git remote add origin https://github.com/fusensec/fusen-community.git
 git push -u origin main
 ```
 
+## Automated publish (preferred)
+
+`.github/workflows/publish.yml` runs on `v*` tags: GHCR images
+`ghcr.io/fusensec/fusen-community-{api,web,worker}` tagged with the git tag,
+`alpha` and `latest` (linux/amd64), plus PyPI via Trusted Publishing
+(environment `pypi`). Commit the workflow BEFORE tagging. After the first
+successful run make GHCR packages public and update README install claims.
+
 ## 2. Build & publish the pip package
 
 ```bash

@@ -16,6 +16,40 @@ from importlib.metadata import PackageNotFoundError, version as _pkg_version
 from pathlib import Path
 from typing import Any, Optional, Set
 
+# NO_OLLAMA_REPORT_OUTPUT_V2: report path helpers
+
+def _report_base(output, default_stem):
+    """Resolve -o as a file base or directory; default ./reports/<stem>_<ts>."""
+    from datetime import datetime as _dt
+    if not output:
+        return Path("./reports") / f"{default_stem}_{_dt.now():%Y%m%d_%H%M%S}"
+    p = Path(output)
+    if str(output).endswith(("/", "\\")) or p.is_dir():
+        return p / default_stem
+    if p.suffix.lower() in {".pdf", ".json", ".sarif", ".html"}:
+        p = p.with_suffix("")
+    return p
+
+def _report_paths(base, formats):
+    """Return report file paths for the requested formats."""
+    ext = {"pdf": ".pdf", "json": ".json", "sarif": ".sarif",
+           "html": ".html", "sbom": ".cdx.json"}
+    return [Path(str(base) + ext[f]) if f == "sbom"
+            else Path(base).with_suffix(ext[f])
+            for f in sorted(formats or {"pdf"}) if f in ext]
+
+def _sanitize_no_proxy(value):
+    """Bracket bare IPv6 entries so httpx does not crash on NO_PROXY."""
+    out = []
+    for entry in (value or "").split(","):
+        entry = entry.strip()
+        if entry and entry.count(":") >= 2 and not entry.startswith("["):
+            entry = f"[{entry}]"
+        if entry:
+            out.append(entry)
+    return ",".join(out)
+
+
 
 def _get_version() -> str:
     for name in ("fusen-community", "fusen", "fusen-enterprise", "fusen-trial"):
@@ -352,7 +386,7 @@ def build_parser() -> argparse.ArgumentParser:
         ("doctor", "Check required external tools"),
         ("init", "Write a starter fusen.yaml"),
         ("update-data", "Refresh vulnerability data (Trivy/Retire)"),
-        ("setup", "Install external tools (Semgrep, Chromium)"),
+        ("setup", "Install external tools (Semgrep, Trivy, Gitleaks, Chromium)"),
     ):
         p = sub.add_parser(name, help=help_text)
         p.add_argument("-v", "--verbose", action="store_true")
@@ -376,9 +410,7 @@ def run_doctor(args) -> int:
                 if _EDITION == "enterprise" else [])
     ok = True
     for tool in required:
-        path = shutil.which(tool) or (
-            str(Path.home() / ".local" / "bin" / tool)
-            if (Path.home() / ".local" / "bin" / tool).exists() else None)
+        path = shutil.which(tool) or next((str(c) for c in (Path(sys.executable).parent/tool, Path.home()/".local"/"bin"/tool) if c.exists()), None)  # NO_OLLAMA_REPORT_OUTPUT
         print(f"{tool} (required): {path or 'NOT FOUND'}")
         ok = ok and bool(path)
     for tool in optional:
@@ -747,9 +779,11 @@ def run_sast(
         fail_sast_on=args.fail_sast_on,
         progress=progress,
     )
+    _base=_report_base(getattr(args,'output',None),'sast_report')  # NO_OLLAMA_REPORT_OUTPUT
+    _base.parent.mkdir(parents=True,exist_ok=True)
     summary = orchestrator.run(
         target=args.target,
-        output_pdf=args.output,
+        output_pdf=str(_base.with_suffix('.pdf')),
         **_sast_format_flags(getattr(args, "format", None)),  # SETUP_PARTIAL_SARIF exact formats
         write_baseline_path=getattr(args, "write_baseline", None),
     )
@@ -757,7 +791,7 @@ def run_sast(
     if getattr(args, "sbom", False):
         from shared.sbom import components_from_findings, write_sbom
         _comps = list(getattr(summary, "sbom_components", []) or [])
-        _out = Path(args.output).with_name(Path(args.output).stem + ".cdx.json") if args.output else Path("reports/sbom.cdx.json")
+        _out = Path(str(_base)+'.cdx.json')  # NO_OLLAMA_REPORT_OUTPUT
         write_sbom(_out, _comps or components_from_findings(summary.findings),
                    summary.findings, name=args.repo_name or summary.target,
                    full_inventory=bool(_comps))
@@ -780,11 +814,13 @@ def run_sast(
             f"[bold red]Threshold hit "
             f"({args.fail_sast_on})[/bold red]"
         )
+    lines.append('[bold]Reports:[/bold] '+', '.join(str(p) for p in _report_paths(_base,set(getattr(args,'format',None) or {'pdf'}))))  # NO_OLLAMA_REPORT_OUTPUT
     console.print(Panel.fit(
-        "\n".join(lines),
+        chr(10).join(lines),
         title="SAST Complete",
         border_style="cyan",
     ))
+    for _w in getattr(summary,'warnings',[]) or []: console.print(f'[yellow]Warning:[/yellow] {_w}')  # NO_OLLAMA_REPORT_OUTPUT
     _inc=_incomplete_warnings(getattr(summary,"warnings",[]))
     for _w in _inc: console.print(f"[bold yellow]Incomplete scan:[/bold yellow] {_w}")
     if _inc and not summary.threshold_hit:
@@ -814,7 +850,8 @@ async def run_dast(
             f"(checked after the scan completes)"
         )
 
-    formats: Set[str] = args.report_format or {"pdf"}
+    formats: Set[str] = set(getattr(args,'format',None) or args.report_format or {'pdf'})  # NO_OLLAMA_REPORT_OUTPUT
+    _base=_report_base(getattr(args,'output',None),'dast_report'); _base.parent.mkdir(parents=True,exist_ok=True)
     scanner = DastScanner(
         config=dast_cfg,
         llm_client=dast_client,
@@ -827,11 +864,15 @@ async def run_dast(
         summary = await scanner.scan(
             target_url=args.target,
             scan_type=args.scan_type,
-            output_pdf=args.output if "pdf" in formats else None,
-            write_html=False,
-            write_json=False,
-            write_pdf=False,
+            output_pdf=str(_base.with_suffix('.pdf')),
+            write_html='html' in formats,
+            write_json='json' in formats,
+            write_pdf='pdf' in formats,
         )
+        if 'sarif' in formats:
+            from sast.reporting.sarif_report import write_sarif as _ws; _ws(summary,str(_base.with_suffix('.sarif')))
+        if 'sbom' in formats:
+            from shared.sbom import components_from_findings as _cf, write_sbom as _wb; _wb(Path(str(_base)+'.cdx.json'),_cf(summary.findings),summary.findings,name=summary.target)
     except TargetUnreachable as e:
         console.print(
             f"[bold red]Target unreachable:[/bold red] {e}"
@@ -846,6 +887,7 @@ async def run_dast(
         f"[bold]Pages scanned:[/bold] {summary.pages_scanned}",
         f"[bold]Findings:[/bold] {summary.total_findings}",
         f"[bold]Formats:[/bold] {', '.join(sorted(formats))}",
+        '[bold]Reports:[/bold] '+', '.join(str(p) for p in _report_paths(_base,formats)),
         f"[bold]Duration:[/bold] {summary.duration_seconds:.0f}s",
     ]
     if summary.authenticated:
@@ -1306,10 +1348,7 @@ def _write_combined_reports(args, combined, sast_summary, dast_summary):
     if not formats:
         formats = {"pdf"}
 
-    base = Path(args.output) if getattr(args, "output", None) else \
-        Path("./reports/combined_report")
-    if base.suffix.lower() in {".pdf", ".json", ".sarif", ".html"}:
-        base = base.with_suffix("")
+    base = _report_base(getattr(args,'output',None),'combined_report')  # NO_OLLAMA_REPORT_OUTPUT
     base.parent.mkdir(parents=True, exist_ok=True)
     payload = _combined_payload(combined, sast_summary, dast_summary)
     written = []

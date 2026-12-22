@@ -371,6 +371,9 @@ class SastOrchestrator:
         if self.enable_llm:
             findings = self._run_llm_triage(findings)
 
+        if findings and not self._llm_used:  # NO_OLLAMA_REPORT_OUTPUT
+            _w='LLM triage unavailable or disabled: findings are evidence-only (UNCERTAIN), not false-positive filtered. Review manually or configure Ollama/LLM.'
+            if _w not in self.warnings: self.warnings.append(_w)
         # --- Severity reconciliation ------------------------------
         for f in findings:
             try:
@@ -1510,22 +1513,11 @@ class SastOrchestrator:
             if not is_exportable(f):
                 continue
 
-            verdict = (f.verdict or "").upper()
-            if verdict == "FALSE_POSITIVE":
+            verdict = (f.verdict or "").upper()  # NO_OLLAMA_REPORT_OUTPUT: evidence-only UNCERTAIN exported; only LLM FALSE_POSITIVE filtered
+            if verdict == "FALSE_POSITIVE" and not getattr(self.config,'report_include_false_positives',False):
                 continue
             if verdict == "ERROR":
                 continue
-
-            if verdict == "UNCERTAIN":
-                cs = f.confidence_score
-                if cs is None:
-                    if (f.confidence or "").upper() in (
-                        "LOW", "UNKNOWN", "",
-                    ):
-                        continue
-                elif cs < 50:
-                    continue
-
             out.append(f)
         return out
 

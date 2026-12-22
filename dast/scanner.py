@@ -1872,9 +1872,7 @@ class DastScanner:
         )
 
         if write_html:
-            html_path = (
-                out_dir / f"dast_report_{safe_host}_{ts}.html"
-            )
+            html_path = base_pdf.with_suffix('.html')  # NO_OLLAMA_REPORT_OUTPUT
             html_path.write_text(
                 HtmlReportGenerator(summary).generate(),
                 encoding="utf-8",
@@ -1892,7 +1890,7 @@ class DastScanner:
         # CI and for tests/engine_bench. Always emit it when any report
         # is requested — a run that produces a SARIF/PDF with no JSON
         # cannot be diffed or benchmarked.
-        if write_json or write_pdf or write_html:
+        if write_json:  # NO_OLLAMA_REPORT_OUTPUT exact formats
             json_path = base_pdf.with_suffix(".json")
             json_path.write_text(
                 summary.to_json(), encoding="utf-8",

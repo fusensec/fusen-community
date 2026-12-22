@@ -715,10 +715,7 @@ class SastReportGenerator:
     def _confirmed(self, pool):
         if self.include_fp:
             return pool
-        return [
-            f for f in pool
-            if f.verdict == Verdict.TRUE_POSITIVE.value
-        ]
+        return [f for f in pool if f.verdict in (Verdict.TRUE_POSITIVE.value, Verdict.UNCERTAIN.value)]  # NO_OLLAMA_REPORT_OUTPUT
 
     def _sorted_findings(self):
         return sorted(

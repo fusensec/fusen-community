@@ -31,5 +31,6 @@ def test_report_paths_formats(tmp_path):
     ps=main._report_paths(tmp_path/"r",{"json","sarif"})
     assert [p.suffix for p in ps]==[".json",".sarif"]
 
-def test_no_proxy_ipv6_bracketed():
-    assert main._sanitize_no_proxy("localhost,::1")== "localhost,[::1]"
+def test_no_proxy_ipv6_bare():
+    assert main._sanitize_no_proxy("localhost,::1")=="localhost,::1"
+    assert main._sanitize_no_proxy("localhost,[::1]")=="localhost,::1"

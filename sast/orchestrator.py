@@ -416,6 +416,10 @@ class SastOrchestrator:
             finally:
                 self.progress.finish()
 
+        if (write_json or write_sarif) and not pdf_path and output_pdf:
+            # SAST_OUTPUT_EXIT_NOPROXY: honor -o base even when PDF is off
+            pdf_path = output_pdf
+            Path(pdf_path).parent.mkdir(parents=True, exist_ok=True)
         if (write_json or write_sarif) and not pdf_path:
             # Base path for machine exports when PDF is off
             # (combine mode) or PDF generation produced none.

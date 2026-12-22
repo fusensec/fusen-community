@@ -343,6 +343,7 @@ class DastScanner:
         write_html: bool = True,
         write_json: bool = True,
         write_pdf: bool = True,
+        write_sarif=None,  # SAST_OUTPUT_EXIT_NOPROXY None=config default (worker)
      ) -> ScanSummary:
         target_host = urlparse(target_url).hostname or ""
         started = time.time()
@@ -660,7 +661,8 @@ class DastScanner:
                     if url not in f.references:
                         f.references.append(url)
 
-        if write_pdf or write_html or write_json:
+        _want_sarif = bool(getattr(self.config, "write_sarif", True)) if write_sarif is None else bool(write_sarif)  # SAST_OUTPUT_EXIT_NOPROXY
+        if write_pdf or write_html or write_json or _want_sarif:
             self.progress.start("Writing reports")
             try:
                 logger.info(
@@ -676,7 +678,7 @@ class DastScanner:
                     write_pdf=write_pdf,
                 )
 
-                if bool(getattr(self.config, "write_sarif", True)):
+                if _want_sarif:
                     try:
                         from .reporting.sarif_report import write_sarif
                         out_dir = Path(self.config.report_output_dir)
@@ -685,9 +687,7 @@ class DastScanner:
                             target_host.replace(".", "_").replace(":", "_")
                             or "target"
                         )
-                        sarif_path = (
-                            out_dir / f"dast_report_{safe_host}_{ts}.sarif"
-                        )
+                        sarif_path = (Path(output_pdf).with_suffix(".sarif") if output_pdf else out_dir / f"dast_report_{safe_host}_{ts}.sarif")  # SAST_OUTPUT_EXIT_NOPROXY
                         write_sarif(summary, sarif_path)
                         logger.debug("SARIF report: %s", sarif_path)
                     except Exception as e:

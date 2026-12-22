@@ -11,6 +11,16 @@ import sys
 import time
 import zipfile
 
+def _sanitize_no_proxy(value):  # SAST_OUTPUT_EXIT_NOPROXY
+    out=[]
+    for e in (value or "").split(","):
+        e=e.strip()
+        if e.startswith("[") and e.endswith("]") and e.count(":")>=2: e=e[1:-1]
+        if e: out.append(e)
+    return ",".join(out)
+for _k in ("NO_PROXY","no_proxy"):
+    if os.environ.get(_k): os.environ[_k]=_sanitize_no_proxy(os.environ[_k])
+
 import httpx
 from importlib.metadata import PackageNotFoundError, version as _pkg_version
 from pathlib import Path
@@ -43,8 +53,8 @@ def _sanitize_no_proxy(value):
     out = []
     for entry in (value or "").split(","):
         entry = entry.strip()
-        if entry and entry.count(":") >= 2 and not entry.startswith("["):
-            entry = f"[{entry}]"
+        if entry.startswith("[") and entry.endswith("]") and entry.count(":") >= 2:
+            entry = entry[1:-1]  # SAST_OUTPUT_EXIT_NOPROXY
         if entry:
             out.append(entry)
     return ",".join(out)
@@ -441,9 +451,10 @@ def _sast_format_flags(formats):
     return {"write_pdf":"pdf" in fmts,"write_json":"json" in fmts,
             "write_sarif":"sarif" in fmts}
 
-def _incomplete_warnings(warnings):
+def _incomplete_warnings(warnings):  # SAST_OUTPUT_EXIT_NOPROXY
     keys=("unavailable","failed","not found","missing")
-    return [w for w in (warnings or []) if any(k in str(w).lower() for k in keys)]
+    return [w for w in (warnings or []) if "llm" not in str(w).lower()
+            and any(k in str(w).lower() for k in keys)]
 
 def _install_binary_tool(name, version, asset_by_platform, repo):
     """Download pinned release binary to ~/.local/bin; skip if present."""
@@ -820,8 +831,9 @@ def run_sast(
         title="SAST Complete",
         border_style="cyan",
     ))
-    for _w in getattr(summary,'warnings',[]) or []: console.print(f'[yellow]Warning:[/yellow] {_w}')  # NO_OLLAMA_REPORT_OUTPUT
-    _inc=_incomplete_warnings(getattr(summary,"warnings",[]))
+    _inc=_incomplete_warnings(getattr(summary,"warnings",[]))  # SAST_OUTPUT_EXIT_NOPROXY
+    for _w in getattr(summary,'warnings',[]) or []:
+        if _w not in _inc: console.print(f'[yellow]Warning:[/yellow] {_w}')
     for _w in _inc: console.print(f"[bold yellow]Incomplete scan:[/bold yellow] {_w}")
     if _inc and not summary.threshold_hit:
         console.print("[bold yellow]Scan incomplete (missing/failed tool); exiting nonzero. Run `fusen setup` then `fusen doctor`.[/bold yellow]")
@@ -868,9 +880,8 @@ async def run_dast(
             write_html='html' in formats,
             write_json='json' in formats,
             write_pdf='pdf' in formats,
+            write_sarif='sarif' in formats,  # SAST_OUTPUT_EXIT_NOPROXY_V4
         )
-        if 'sarif' in formats:
-            from sast.reporting.sarif_report import write_sarif as _ws; _ws(summary,str(_base.with_suffix('.sarif')))
         if 'sbom' in formats:
             from shared.sbom import components_from_findings as _cf, write_sbom as _wb; _wb(Path(str(_base)+'.cdx.json'),_cf(summary.findings),summary.findings,name=summary.target)
     except TargetUnreachable as e:

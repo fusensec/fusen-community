@@ -1,7 +1,7 @@
 # Deployment (Docker)
 
 The web UI stack (`cloud/deploy/cloud/docker-compose.yml`, or
-`cloud/deploy/docker-only/` for the planned prebuilt-image path, not yet published) runs: `web`, `api`,
+`cloud/deploy/docker-only/` for the source-free path using public GHCR images `ghcr.io/fusensec/fusen-community-{api,web,worker}` tagged `latest`/`alpha`/`v0.1.0-alpha.3`) runs: `web`, `api`,
 `worker`, `scheduler`, `data-refresh`, `postgres`, `redis`, `minio`.
 
 ```bash

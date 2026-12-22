@@ -1,12 +1,12 @@
 # Fusen Community — source-free Docker deployment
 
-> **Status: planned, not yet published.** Prebuilt GHCR images are not
-> available yet, so `deploy.sh` cannot pull them today. Build/run from a
-> source checkout (`cloud/deploy/cloud/`) until a release announces images.
+> **Status: published.** Prebuilt GHCR images are public (anonymous pull,
+> no login): `ghcr.io/fusensec/fusen-community-{api,web,worker}` with tags
+> `latest`, `alpha` and `v0.1.0-alpha.3`. Pin `v0.1.0-alpha.3` in `.env`
+> for reproducible deploys.
 >
-> When published, this deploys the whole product from prebuilt images with
-> no source tree on the server — only the Compose file, `.env`, and
-> `deploy.sh`.
+> This deploys the whole product from prebuilt images with no source tree
+> on the server — only the Compose file, `.env`, and `deploy.sh`.
 
 ## Files in this folder
 
@@ -41,10 +41,7 @@ cp .env.example .env
 nano .env                     # secret key, DB/MinIO credentials, public URL, SMTP
 chmod 600 .env
 
-# if the registry is private:
-echo "$GITHUB_TOKEN" | docker login ghcr.io -u fusensec --password-stdin
-
-bash deploy.sh
+bash deploy.sh   # pulls public GHCR images, no registry login needed
 ```
 
 Open `https://<your-domain>`. Community uses open self-registration — the

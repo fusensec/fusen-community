@@ -430,7 +430,7 @@ pip install "fusen-community==0.1.0a3"
 playwright install chromium
 fusen --version
 
-# Self-host with Docker (build from source; prebuilt images planned)
+# Self-host with Docker (public GHCR images: ghcr.io/fusensec/fusen-community-{api,web,worker}:latest / alpha / v0.1.0-alpha.3; or build from source)
 git clone https://github.com/fusensec/fusen-community.git
 cd fusen-community/cloud/deploy/cloud
 cp .env.example .env  # edit secrets first

@@ -73,7 +73,7 @@ This index points to every major capability and its guide:
 | Login automation | Auth config (`basic`, `form`, `bearer`, `cookie`, `header`), auto-detected username/password fields, recorded steps (JSON), CLI recorder (`fusen record-login`), Chrome/Edge + Firefox recorder extensions | `extensions/chrome-login-recorder/`, `extensions/firefox-login-recorder/`, `config/auth/recorded-login.example.yaml` |
 | CI/CD | CLI in pipelines, API keys from GUI, REST examples in curl/Python/JS/PowerShell | In-app Docs → CI/CD + REST API reference |
 | Workers | Per-queue concurrency, app-managed balancing, fixed 8 workers in Community/Trial, changeable only in Enterprise | README → Worker concurrency; Admin → Worker pool |
-| Deployment | Source-mounted stack, source-free `docker-only/` deployment (images planned, not yet published), TLS with own/Let's Encrypt/self-signed certs, air-gap, unlimited uploads + extraction limits | `cloud/deploy/cloud/`, `cloud/deploy/docker-only/`, `docs/HTTPS.md`, `docs/AIRGAP.md` |
+| Deployment | Source-mounted stack, source-free `docker-only/` deployment (public GHCR images: `latest`, `alpha`, `v0.1.0-alpha.3`), TLS with own/Let's Encrypt/self-signed certs, air-gap, unlimited uploads + extraction limits | `cloud/deploy/cloud/`, `cloud/deploy/docker-only/`, `docs/HTTPS.md`, `docs/AIRGAP.md` |
 | Enterprise-only | Organisations/RBAC/SSO, licences, compliance, integrations (Jira/ServiceNow/Linear/GitHub Issues/GitLab Issues/Azure Boards), IDE plugins, OOB server, runtime worker scaling | `README.md` → edition table; in-app Docs → OOB section; `cloud/deploy/oob-server/` |
 | Future scaling | Distributed CLI agents (planned, not implemented) | `docs/REMOTE_AGENTS.md` |
 
@@ -296,7 +296,7 @@ python -m build --wheel --outdir dist
 pip install dist/fusen_community-*.whl
 ```
 
-### Whole product via Docker (prebuilt images coming; build from source today)
+### Whole product via Docker (public prebuilt GHCR images)
 
 Copy only three files to the server — from `cloud/deploy/docker-only/`:
 `docker-compose.yml`, `.env.example`, `deploy.sh`.
@@ -307,11 +307,13 @@ cp .env.example .env && nano .env && chmod 600 .env
 bash deploy.sh
 ```
 
-Prebuilt GHCR images (`ghcr.io/fusensec/fusen-community-{api,web,worker}`)
-are planned but **not published yet**, so this path does not work until a
-release announces them. Today, build and run the stack from a source
-checkout (`cloud/deploy/cloud/`, see Setup from source below). Full details
-of the future source-free path: `cloud/deploy/docker-only/README.md`.
+Prebuilt GHCR images are **published and public** (anonymous pull, no
+login): `ghcr.io/fusensec/fusen-community-{api,web,worker}` with tags
+`latest`, `alpha` and `v0.1.0-alpha.3`. The docker-only path above works
+today; pin `v0.1.0-alpha.3` in `.env` (`FUSEN_*_IMAGE`) for reproducible
+deploys, or use `latest`/`alpha` to track Alpha. Building from a source
+checkout (`cloud/deploy/cloud/`) also works. Full details:
+`cloud/deploy/docker-only/README.md`.
 
 ---
 
@@ -343,7 +345,7 @@ Network requirements: outbound HTTPS for vulnerability databases (Trivy), Semgre
 
 If the token is empty or invalid, `fallback_to_oss: true` retries the scan once with the OSS engine and logs a warning, so scans still complete.
 
-**Where the mode is controlled:** the worker loads `config/sastconfig.yaml` at runtime; its `semgrep.use_pro` value overrides the built-in default. To force OSS always, set `use_pro: false` there. In the Compose (source) deployment `config/` is bind-mounted to `/app/config`, so edit the file on the host and restart the worker (no rebuild). In a docker-only/prebuilt-image deployment (planned) the config would be baked in, so the worker image would need a rebuild after editing.
+**Where the mode is controlled:** the worker loads `config/sastconfig.yaml` at runtime; its `semgrep.use_pro` value overrides the built-in default. To force OSS always, set `use_pro: false` there. In the Compose (source) deployment `config/` is bind-mounted to `/app/config`, so edit the file on the host and restart the worker (no rebuild). In a docker-only/prebuilt-image deployment the config is baked in, so the worker image would need a rebuild after editing.
 
 If you see `Failed to find semgrep-core-proprietary` / `semgrep scan --pro`, the config on that machine is stale or the token is missing — verify `config/sastconfig.yaml` and restart the worker; the fallback should then log a warning and complete with OSS.
 

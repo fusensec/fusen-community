@@ -1,7 +1,7 @@
 # Fusen Community — CLI technical guide
 
 Audience: developers extending the scanner and security engineers running it.
-This describes the installed CLI (`pip install fusen-community`) and the
+This describes the installed CLI (from Git/source; PyPI not yet published) and the
 source tree; both behave identically.
 
 ---
@@ -9,7 +9,7 @@ source tree; both behave identically.
 ## 1. Install and entry points
 
 ```bash
-pip install fusen-community
+pip install "git+https://github.com/fusensec/fusen-community.git"
 fusen --help
 ```
 
@@ -23,7 +23,7 @@ Modes:
 ```bash
 fusen sast  /path/to/source        # static analysis
 fusen dast  https://target.test    # dynamic testing
-fusen combine   /path/to/source --dast-url https://target.test
+fusen combine   /path/to/source https://target.test
 fusen image repo/name:tag --no-llm --format pdf,sarif        # container image
 ```
 
@@ -41,13 +41,13 @@ fusen image repo/name:tag --no-llm --format pdf,sarif        # container image
 | `--include-fp` | sast | Include `FALSE_POSITIVE` findings in PDF |
 | `--baseline PATH`, `--write-baseline PATH` | sast | Suppress/write a JSON or SARIF baseline |
 | `--suppressions PATH` | sast | Suppression YAML (auto-discovered in target/CWD) |
-| `--sarif` | sast | Write SARIF 2.1.0 alongside PDF/JSON |
+| `--format sarif` | sast | Write SARIF 2.1.0 (combine with pdf,json,html,sbom) |
 | `--fail-on LEVEL`, `--fail-on LEVEL` | both | Non-zero exit at/above threshold; report always written, FPs excluded |
 | `--fail-on` | both | Disable threshold exits |
 | `--headed` | dast | Browser mode (default headless in CI) |
 | `--auth-config PATH` | dast | YAML auth config; secrets via `${env:NAME}` |
-| `--dast-url URL` | all | DAST target in `all` mode |
-| `--targets-file`, `--targets-resume`, `--targets-fail`, `--skip-existing-reports`, `--skip-failed`, `--max-attempts` | dast | Bulk scanning over a URL list |
+| `<url>` positional | combine | DAST target in `combine` mode |
+| `fusen dast bulk <file>` with `--resume`, `--skip-failed`, `--skip-existing`, `--max-attempts`, `--targets-fail` | dast bulk | Bulk scanning over a URL list |
 | `--llm-host`, `--llm-model`, `--llm-provider {ollama,openai}`, `--no-llm` | both | LLM triage (disable → evidence-only mode) |
 | `-v/--verbose` | both | Debug logs |
 

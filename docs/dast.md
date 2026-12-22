@@ -6,7 +6,7 @@ or are explicitly authorised to test** — DAST sends attack payloads.
 ```bash
 fusen dast https://staging.example.com                 # normal profile
 fusen dast https://staging.example.com --profile quick # faster, fewer checks
-fusen dast --targets-file targets.txt                  # bulk, resumable
+fusen dast bulk targets.txt                            # bulk, resumable
 ```
 
 ## Profiles
@@ -24,15 +24,15 @@ fusen dast https://staging.example.com --auth-config auth.yaml
 Anonymous scans cannot reach login-protected pages; the report warns when a
 scan ran anonymously. Protect auth YAML files like credentials.
 
-## Check scope and `--checks`
+## Check scope
 Checks cover injection (XSS/SQLi/RCE/LFI/SSRF/XXE/open redirect), headers,
 cookies, CSRF, CORS, clickjacking, directory listing, backup/info disclosure,
 JWT, OAuth, GraphQL, IDOR, file upload, WebSocket and client-library SCA,
 gated by profile and config.
 
-`--checks TYPE` (alias `--scan-type`) filters **only injector vulnerability
-types**. Crawl and all non-injector checks still run, so `--checks xss` is
-not an XSS-only scan.
+DAST always runs all checks for the selected profile; there is no
+`--checks`/`--scan-type` filter (both flags were removed). Use the profile
+and config to control crawl/check depth.
 
 ## Zero-page scans
 If the crawler yields 0 pages (error page at the root, WAF block, off-scope

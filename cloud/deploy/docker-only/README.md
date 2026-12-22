@@ -1,7 +1,12 @@
 # Fusen Community — source-free Docker deployment
 
-Deploy the whole product from **prebuilt images**. The server receives no
-source tree — only the Compose file, `.env`, and `deploy.sh`.
+> **Status: planned, not yet published.** Prebuilt GHCR images are not
+> available yet, so `deploy.sh` cannot pull them today. Build/run from a
+> source checkout (`cloud/deploy/cloud/`) until a release announces images.
+>
+> When published, this deploys the whole product from prebuilt images with
+> no source tree on the server — only the Compose file, `.env`, and
+> `deploy.sh`.
 
 ## Files in this folder
 

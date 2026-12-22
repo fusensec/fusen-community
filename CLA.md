@@ -1,12 +1,8 @@
 # Fusen Community Individual Contributor License Agreement
 
-> **Action required before publishing:** replace every occurrence of
-> `Hamed Elsheikh, operating as FusenSec` below with the legal name of the
-> maintainer / entity that will hold these rights.
->
-> This document is a template prepared for the project. It is **not legal
-> advice**. Have it reviewed by a qualified lawyer in your jurisdiction
-> before relying on it, especially before accepting outside contributions.
+> This document is **not legal advice**. Have it reviewed by a qualified
+> lawyer in your jurisdiction before relying on it, especially before
+> accepting outside contributions.
 
 Thank you for contributing to Fusen Community. This Contributor License
 Agreement ("Agreement") is between you ("You" / "Contributor") and

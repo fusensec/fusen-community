@@ -22,8 +22,10 @@ Common scan flags: `--format pdf,html,json,sarif`, `--fail-on LEVEL`
 `--repo-name`, `--server` + `--api-key` (or `FUSEN_API_KEY` env), `--org-id`.
 `--auth-config`, `--headed` (headless is default).
 
-(use `--format`), `--fail-sast-on`/`--fail-dast-on`/`--no-fail`
-(use `--fail-on`), `--headless`/`--no-headless` (use `--headed`).
+Removed flags: `--checks`/`--scan-type` (DAST always runs all checks),
+`--sarif`/`--report-format` (use `--format`), `--fail-sast-on`/
+`--fail-dast-on`/`--no-fail` (use `--fail-on`), `--headless`/
+`--no-headless` (use `--headed`).
 Aliases: `fusen update` = update-data, `fusen check` = doctor.
 
 Community: `--org-id` defaults to the default org and is never required; `iac` is Enterprise-only.

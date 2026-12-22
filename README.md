@@ -68,12 +68,12 @@ This index points to every major capability and its guide:
 
 | Area | What is included | Where |
 | --- | --- | --- |
-| Scanning | SAST (Semgrep-only in Community), DAST, SCA, secrets, container image, IaC (Checkov), API fuzzing, correlation | `README.md` → Features / Advanced capabilities; in-app Docs → engines sections |
+| Scanning | SAST (Semgrep-only in Community), DAST, SCA, secrets, container image, API fuzzing, correlation (IaC/Checkov is Enterprise-only) | `README.md` → Features / Advanced capabilities; in-app Docs → engines sections |
 | Dashboard | Findings, repositories, risk score, severity/status/source charts, resolve/reopen/accept with expiry, scheduled scans | In-app Docs → Dashboard / Advanced capabilities; `/api/v1/dashboard/*` |
 | Login automation | Auth config (`basic`, `form`, `bearer`, `cookie`, `header`), auto-detected username/password fields, recorded steps (JSON), CLI recorder (`fusen record-login`), Chrome/Edge + Firefox recorder extensions | `extensions/chrome-login-recorder/`, `extensions/firefox-login-recorder/`, `config/auth/recorded-login.example.yaml` |
 | CI/CD | CLI in pipelines, API keys from GUI, REST examples in curl/Python/JS/PowerShell | In-app Docs → CI/CD + REST API reference |
 | Workers | Per-queue concurrency, app-managed balancing, fixed 8 workers in Community/Trial, changeable only in Enterprise | README → Worker concurrency; Admin → Worker pool |
-| Deployment | Source-mounted stack, source-free `docker-only/` images, TLS with own/Let's Encrypt/self-signed certs, air-gap, unlimited uploads + extraction limits | `cloud/deploy/cloud/`, `cloud/deploy/docker-only/`, `docs/HTTPS.md`, `docs/AIRGAP.md` |
+| Deployment | Source-mounted stack, source-free `docker-only/` deployment (images planned, not yet published), TLS with own/Let's Encrypt/self-signed certs, air-gap, unlimited uploads + extraction limits | `cloud/deploy/cloud/`, `cloud/deploy/docker-only/`, `docs/HTTPS.md`, `docs/AIRGAP.md` |
 | Enterprise-only | Organisations/RBAC/SSO, licences, compliance, integrations (Jira/ServiceNow/Linear/GitHub Issues/GitLab Issues/Azure Boards), IDE plugins, OOB server, runtime worker scaling | `README.md` → edition table; in-app Docs → OOB section; `cloud/deploy/oob-server/` |
 | Future scaling | Distributed CLI agents (planned, not implemented) | `docs/REMOTE_AGENTS.md` |
 
@@ -205,13 +205,13 @@ A quick look at Fusen in action (CLI + web dashboard).
 pipx install "git+https://github.com/fusensec/fusen-community.git"
 
 # 2) Scan a live target (DAST quick profile)
-fusen --url https://demo.example.com -p quick
+fusen dast https://demo.example.com --profile quick
 
 # 3) Scan local source code (SAST)
-fusen /path/to/your/project --source-only
+fusen sast /path/to/your/project
 
 # 4) Full scan (SAST + DAST) and save a report
-fusen /path/to/your/project --url https://demo.example.com -p normal -o report.pdf
+fusen combine /path/to/your/project https://demo.example.com --profile normal -o report.pdf
 ```
 
 ### Example: what a finding looks like
@@ -280,22 +280,23 @@ Source archive uploads have no size limit in this edition
 
 ## Fast installation
 
-### CLI via pip (no source checkout)
+### CLI via pip (from Git — PyPI package not yet published)
 
 ```bash
-pip install fusen-community
+pip install "git+https://github.com/fusensec/fusen-community.git"
 fusen --help
 # or: python main.py --help
 ```
-The wheel bundles the default YAML configs, so `fusen sast /path` works from
-any directory. To build a wheel yourself from a checkout:
+A PyPI release (`pip install fusen-community`) is planned but not published
+yet; install from Git or a source checkout until it is announced. To build a
+wheel yourself from a checkout:
 ```bash
 pip install build
 python -m build --wheel --outdir dist
 pip install dist/fusen_community-*.whl
 ```
 
-### Whole product via Docker (no source on the server)
+### Whole product via Docker (prebuilt images coming; build from source today)
 
 Copy only three files to the server — from `cloud/deploy/docker-only/`:
 `docker-compose.yml`, `.env.example`, `deploy.sh`.
@@ -306,9 +307,11 @@ cp .env.example .env && nano .env && chmod 600 .env
 bash deploy.sh
 ```
 
-This pulls prebuilt images (`ghcr.io/fusensec/fusen-community-{api,web,worker}`)
-and starts the stack. Nothing is built on the server and no source code is
-copied. Full details: `cloud/deploy/docker-only/README.md`.
+Prebuilt GHCR images (`ghcr.io/fusensec/fusen-community-{api,web,worker}`)
+are planned but **not published yet**, so this path does not work until a
+release announces them. Today, build and run the stack from a source
+checkout (`cloud/deploy/cloud/`, see Setup from source below). Full details
+of the future source-free path: `cloud/deploy/docker-only/README.md`.
 
 ---
 
@@ -340,7 +343,7 @@ Network requirements: outbound HTTPS for vulnerability databases (Trivy), Semgre
 
 If the token is empty or invalid, `fallback_to_oss: true` retries the scan once with the OSS engine and logs a warning, so scans still complete.
 
-**Where the mode is controlled:** the worker loads `config/sastconfig.yaml` at runtime; its `semgrep.use_pro` value overrides the built-in default. To force OSS always, set `use_pro: false` there. In the Compose (source) deployment `config/` is bind-mounted to `/app/config`, so edit the file on the host and restart the worker (no rebuild). In the docker-only/prebuilt-image deployment the config is baked in, so rebuild the worker image after editing.
+**Where the mode is controlled:** the worker loads `config/sastconfig.yaml` at runtime; its `semgrep.use_pro` value overrides the built-in default. To force OSS always, set `use_pro: false` there. In the Compose (source) deployment `config/` is bind-mounted to `/app/config`, so edit the file on the host and restart the worker (no rebuild). In a docker-only/prebuilt-image deployment (planned) the config would be baked in, so the worker image would need a rebuild after editing.
 
 If you see `Failed to find semgrep-core-proprietary` / `semgrep scan --pro`, the config on that machine is stale or the token is missing — verify `config/sastconfig.yaml` and restart the worker; the fallback should then log a warning and complete with OSS.
 
@@ -350,15 +353,16 @@ If you see `Failed to find semgrep-core-proprietary` / `semgrep scan --pro`, the
 ### Optional CLI enhancements
 
 Core scanning works with the base install. Wappalyzer fingerprints (~1,400
-technologies vs ~125 built-in), the SQL tamper framework, Bandit and Checkov
-are optional:
+technologies vs ~125 built-in) and the SQL tamper framework are optional
+(Bandit, gosec, Brakeman and Checkov/IaC are Enterprise-only, not Community
+enhancements):
 
 ```bash
 python -m pip install -e ".[enhancements]"
 ```
 
 `pyproject.toml` is the authoritative package definition used by
-`pip install -e .` / `pip install fusen-community`.
+`pip install -e .` (PyPI package not yet published).
 
 ### 1. Prerequisites
 - Python 3.11+
@@ -392,8 +396,8 @@ python main.py sast /path/to/source --profile normal --format pdf,sarif
 # DAST against an authorised target
 python main.py dast https://app.example.com --profile quick
 
-# Both, correlated (source as target, URL via --dast-url)
-python main.py all /path/to/source --dast-url https://app.example.com \
+# Both, correlated (single combined report)
+python main.py combine /path/to/source https://app.example.com \
   --profile normal
 ```
 
@@ -950,7 +954,7 @@ Key entry points:
 - **SBOM export:** `GET /api/v1/scans/{id}/report?format=sbom` — CycloneDX JSON with full component inventory (name/version/purl/licenses) plus linked vulnerabilities; GUI Download SBOM button on scan detail; CLI --format sbom.
 - **License scanning:** Trivy `license` scanner is enabled in `config/sastconfig.yaml`; findings use `LICENSE:` rule IDs with a deny/allow policy block.
 - **Risk acceptance:** `PATCH /api/v1/dashboard/findings/{id}/status` accepts `ACCEPTED` with `accepted_until`, `accepted_by` and `accept_reason`.
-- **IaC scanning:** `fusen iac <dir> --repo-name <name>` (Checkov) or upload with `scan_type=iac`. Requires `pip install checkov` for CLI or the bundled worker dependency.
+- **IaC scanning (Enterprise only):** Checkov configuration scanning is not in Community; `fusen iac` in Community prints an Enterprise-feature message.
 - **API fuzzing:** optional `fuzz.enabled: true` in `config/dastconfig.yaml`; `fuzz.max_requests` caps the request budget. Reports 5xx responses and reflected probe payloads.
 - **Recorded login sequences:** `auth.login.steps` in an auth config (or `scan_config.auth`) replays `fill`, `click`, `select`, `check`, `press`, `navigate`, `wait`, `wait_for`, `expect_url` steps. Example: `config/auth/recorded-login.example.yaml`.
 

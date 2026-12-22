@@ -192,7 +192,7 @@ fusen dast https://demo.example.com --profile quick
 fusen sast /path/to/your/project
 
 # 3) Full scan + report (SAST + DAST)
-fusen combine /path/to/your/project --dast-url https://demo.example.com --profile normal -o report.pdf`}</Code>
+fusen combine /path/to/your/project https://demo.example.com --profile normal -o report.pdf`}</Code>
         <Code>{`[HIGH] SQL Injection (confirmed)  |  CWE-89  |  POST /api/login
 Evidence: payload returned a valid authenticated response
 Proof: screenshot + request/response attached to the report
@@ -425,16 +425,16 @@ Fix: use parameterized queries and server-side validation`}</Code>
           databases. Only port 3000 (web) should be public; API 8000, Postgres
           5432, Redis 6379 and MinIO 9000 stay internal.
         </P>
-        <Code>{`# Install from PyPI
-pip install fusen-community
+        <Code>{`# Install from Git (PyPI not yet published)
+pip install "git+https://github.com/fusensec/fusen-community.git"
 playwright install chromium
 fusen --version
 
-# Self-host with Docker images (no source checkout)
+# Self-host with Docker (build from source; prebuilt images planned)
 git clone https://github.com/fusensec/fusen-community.git
-cd fusen-community/cloud/deploy/docker-only
-cp .env.example .env
-docker compose up -d`}</Code>
+cd fusen-community/cloud/deploy/cloud
+cp .env.example .env  # edit secrets first
+docker compose up -d --build`}</Code>
         <p className="text-xs text-slate-400">
           External docs:
           <a className="text-sky-400 hover:underline" href="https://semgrep.dev/docs" target="_blank" rel="noreferrer"> Semgrep</a>,
@@ -500,7 +500,7 @@ docker compose up -d`}</Code>
 python -m pip install -e .
 playwright install chromium         # optional — auto-installs on first DAST run
 python main.py --version            # fusen <version>
-python main.py sast ./src -o report.pdf --sarif
+python main.py sast ./src -o report.pdf --format pdf,sarif
 python main.py dast https://example.com --profile quick
 
 # Web service (Docker)
@@ -532,7 +532,7 @@ docker compose up -d
         <P>
           CLI equivalent for the same source scan:
         </P>
-        <Code>{`fusen sast ./src --format pdf,sarif -o sast.pdf --fail-sast-on HIGH
+        <Code>{`fusen sast ./src --format pdf,sarif -o sast.pdf --fail-on high
 fusen sast ./src --baseline old.json --write-baseline new.json
 fusen dast https://staging.example.com --profile normal -o dast.pdf
 fusen image redis:7-alpine -o image.json --format json`}</Code>
@@ -1021,7 +1021,7 @@ curl -sS -X PATCH "$FUSEN_URL/api/v1/dashboard/findings/$FINDING_ID/status" \\
   -d '{"status":"ACCEPTED","note":"Risk accepted by app team","accepted_until":"2027-01-14T00:00:00Z"}'
 
 # IaC (Checkov) — Enterprise only; Community prints an Enterprise message
-fusen iac ./infra --repo-name infra --sarif -o iac.pdf
+fusen iac ./infra --repo-name infra --format sarif -o iac.pdf  # Enterprise only
 curl -sS -X POST "$FUSEN_URL/api/v1/scans/upload" \\
   -H "Authorization: Bearer $FUSEN_API_KEY" \\
   -F "file=@infra.zip" -F "scan_type=iac" -F "repo_name=infra"`}</Code>
@@ -1058,7 +1058,7 @@ curl -sS -X POST "$FUSEN_URL/api/v1/scans/upload" \\
 # 2) in config/sastconfig.yaml:
 #    semgrep:
 #      custom_rules_enabled: true
-# 3) run: fusen sast ./app --sarif
+# 3) run: fusen sast ./app --format pdf,sarif
 
 # DAST profiles
 --profile quick        # config/dastconfig_quick.yaml
@@ -1085,7 +1085,7 @@ curl -sS -X POST "$FUSEN_URL/api/v1/scans/upload" \\
 - uses: actions/setup-python@v5
   with: { python-version: "3.11" }
 - run: pip install -e .
-- run: fusen sast . --format pdf,sarif -o sast.pdf --fail-sast-on HIGH
+- run: fusen sast . --format pdf,sarif -o sast.pdf --fail-on high
 - uses: actions/upload-artifact@v4
   if: always()
   with: { name: fusen-sast, path: sast.pdf }
@@ -1095,7 +1095,7 @@ scan:
   image: python:3.11
   script:
     - pip install -e .
-    - fusen sast . --format pdf,sarif -o sast.pdf --fail-sast-on HIGH
+    - fusen sast . --format pdf,sarif -o sast.pdf --fail-on high
   artifacts:
     when: always
     paths: [sast.pdf]`}</Code>

@@ -27,7 +27,7 @@ fusen sca .                                   # dependencies only (Trivy)
 fusen secrets .                               # secrets only (Gitleaks)
 fusen dast https://staging.example.com        # normal profile
 fusen dast https://staging.example.com --profile quick
-fusen all . --dast-url https://staging.example.com
+fusen combine . https://staging.example.com
 fusen image nginx:1.27
 ```
 

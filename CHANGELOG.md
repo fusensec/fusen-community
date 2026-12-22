@@ -6,7 +6,7 @@ versioning follows [Semantic Versioning](https://semver.org/) once past Alpha.
 
 ## [Unreleased]
 
-## [0.1.0-alpha] — 2026-12-19
+## [0.1.0-alpha] — 2026-12-22
 
 First public open-source release of Fusen Community (AGPL-3.0-or-later).
 
@@ -19,11 +19,11 @@ First public open-source release of Fusen Community (AGPL-3.0-or-later).
   Font Awesome, …) checked via Trivy → Retire.js → OSV → NVD, including
   landing-page fingerprinting when the crawl yields zero pages, with an
   explicit warning instead of a silent clean report.
-- CLI (`fusen setup|sast|sca|secrets|dast|all|image|doctor|init|update-data|record-login`);
+- CLI (`fusen setup|sast|sca|secrets|dast|combine|image|doctor|init|update-data|record-login`);
   `fusen sast` runs SAST + SCA + secrets in one pass, `fusen setup`
   installs the external engines, and `fusen iac` reports that
   Checkov/IaC is Enterprise-only
-  with PDF/JSON/SARIF reports, baselines, suppressions, `--checks`,
+  with PDF/JSON/SARIF reports, baselines, suppressions,
   `--fail-on`, `--format`, `--quiet` and CI exit codes.
 - Documentation in `docs/` and in the web UI Docs page; SECURITY.md,
   CONTRIBUTING.md, NOTICE.md, issue/PR templates, CI workflow (Python

@@ -27,13 +27,14 @@
 </p>
 
 ```bash
-git clone https://github.com/fusensec/fusen-community.git
-cd fusen-community
-python3 -m venv .venv && . .venv/bin/activate
-pip install -e . && fusen setup && fusen doctor
+pip install "fusen-community==0.1.0a4"
+fusen setup
+fusen doctor
 fusen sast ./your-project
 fusen dast https://your-app.example.com
 ```
+
+> ⭐ **Testing the alpha?** A GitHub star helps other AppSec engineers find Fusen, and an issue with any error you hit helps more than a like. Honest bug reports shape the roadmap.
 
 ---
 
@@ -73,7 +74,7 @@ This index points to every major capability and its guide:
 | Login automation | Auth config (`basic`, `form`, `bearer`, `cookie`, `header`), auto-detected username/password fields, recorded steps (JSON), CLI recorder (`fusen record-login`), Chrome/Edge + Firefox recorder extensions | `extensions/chrome-login-recorder/`, `extensions/firefox-login-recorder/`, `config/auth/recorded-login.example.yaml` |
 | CI/CD | CLI in pipelines, API keys from GUI, REST examples in curl/Python/JS/PowerShell | In-app Docs → CI/CD + REST API reference |
 | Workers | Per-queue concurrency, app-managed balancing, fixed 8 workers in Community/Trial, changeable only in Enterprise | README → Worker concurrency; Admin → Worker pool |
-| Deployment | Source-mounted stack, source-free `docker-only/` deployment (public GHCR images: `latest`, `alpha`, `v0.1.0-alpha.3`), TLS with own/Let's Encrypt/self-signed certs, air-gap, unlimited uploads + extraction limits | `cloud/deploy/cloud/`, `cloud/deploy/docker-only/`, `docs/HTTPS.md`, `docs/AIRGAP.md` |
+| Deployment | Source-mounted stack, source-free `docker-only/` deployment (public GHCR images: `latest`, `alpha`, `v0.1.0-alpha.4`), TLS with own/Let's Encrypt/self-signed certs, air-gap, unlimited uploads + extraction limits | `cloud/deploy/cloud/`, `cloud/deploy/docker-only/`, `docs/HTTPS.md`, `docs/AIRGAP.md` |
 | Enterprise-only | Organisations/RBAC/SSO, licences, compliance, integrations (Jira/ServiceNow/Linear/GitHub Issues/GitLab Issues/Azure Boards), IDE plugins, OOB server, runtime worker scaling | `README.md` → edition table; in-app Docs → OOB section; `cloud/deploy/oob-server/` |
 | Future scaling | Distributed CLI agents (planned, not implemented) | `docs/REMOTE_AGENTS.md` |
 
@@ -309,8 +310,8 @@ bash deploy.sh
 
 Prebuilt GHCR images are **published and public** (anonymous pull, no
 login): `ghcr.io/fusensec/fusen-community-{api,web,worker}` with tags
-`latest`, `alpha` and `v0.1.0-alpha.3`. The docker-only path above works
-today; pin `v0.1.0-alpha.3` in `.env` (`FUSEN_*_IMAGE`) for reproducible
+`latest`, `alpha` and `v0.1.0-alpha.4`. The docker-only path above works
+today; pin `v0.1.0-alpha.4` in `.env` (`FUSEN_*_IMAGE`) for reproducible
 deploys, or use `latest`/`alpha` to track Alpha. Building from a source
 checkout (`cloud/deploy/cloud/`) also works. Full details:
 `cloud/deploy/docker-only/README.md`.

@@ -203,7 +203,7 @@ A quick look at Fusen in action (CLI + web dashboard).
 
 ```bash
 # 1) Install
-pipx install "git+https://github.com/fusensec/fusen-community.git"
+pip install "fusen-community==0.1.0a4"
 
 # 2) Scan a live target (DAST quick profile)
 fusen dast https://demo.example.com --profile quick

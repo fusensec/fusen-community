@@ -27,13 +27,13 @@ async def readyz(
         await db.execute(text("SELECT 1"))
         checks["database"] = "ok"
     except Exception as e:
-        checks["database"] = f"fail: {e}"
+        checks["database"] = "fail"
 
     try:
         await redis.ping()
         checks["redis"] = "ok"
     except Exception as e:
-        checks["redis"] = f"fail: {e}"
+        checks["redis"] = "fail"
 
     ok = all(v == "ok" for v in checks.values())
     return {"status": "ok" if ok else "degraded", "checks": checks}

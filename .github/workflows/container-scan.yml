@@ -1,5 +1,9 @@
 name: Container scan
-on: [push, pull_request, schedule: [{cron: "0 5 * * 1"}]]
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "0 5 * * 1"
 permissions: {contents: read, security-events: write}
 jobs:
   trivy:

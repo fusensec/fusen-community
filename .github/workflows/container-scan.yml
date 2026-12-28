@@ -22,7 +22,7 @@ jobs:
             build: docker build -f cloud/deploy/cloud/Dockerfile.worker -t fusen-worker:scan .
             image: fusen-worker:scan
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build ${{ matrix.name }}
         run: ${{ matrix.build }}
       - name: Trivy ${{ matrix.name }}

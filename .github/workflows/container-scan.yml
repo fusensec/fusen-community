@@ -1,0 +1,16 @@
+name: Container scan
+on: [push, pull_request, schedule: [{cron: "0 5 * * 1"}]]
+permissions: {contents: read, security-events: write}
+jobs:
+  trivy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build web
+        run: docker build -t fusen-web:scan web
+      - name: Trivy web
+        uses: aquasecurity/trivy-action@master
+        with: {image-ref: "fusen-web:scan", format: "sarif", output: "trivy-web.sarif", severity: "HIGH,CRITICAL"}
+      - uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with: {sarif_file: "trivy-web.sarif"}

@@ -1,0 +1,16 @@
+.git
+.github
+.env
+.env.*
+!.env.example
+__pycache__
+*.pyc
+.pytest_cache
+reports
+*.log
+node_modules
+web/node_modules
+web/dist
+tests
+docs
+*.md

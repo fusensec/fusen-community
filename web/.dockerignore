@@ -1,11 +1,16 @@
-node_modules
-dist
+.git
+.github
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
+__pycache__
+*.pyc
+.pytest_cache
+reports
 *.log
-.DS_Store
-.vscode
-.idea
-
-# Enterprise build includes all pages (they compile cleanly).
+node_modules
+web/node_modules
+web/dist
+tests
+docs
+*.md

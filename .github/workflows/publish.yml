@@ -43,7 +43,7 @@ jobs:
             type=ref,event=tag
             type=raw,value=alpha,enable=${{ contains(github.ref_name, 'alpha') }}
             type=raw,value=latest
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@v7
         with:
           context: ${{ matrix.context }}
           file: ${{ matrix.file }}

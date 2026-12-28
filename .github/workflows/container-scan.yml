@@ -4,7 +4,7 @@ on:
   pull_request:
   schedule:
     - cron: "0 5 * * 1"
-permissions: {contents: read, security-events: write}
+permissions: {contents: read, security-events: write, actions: read}
 jobs:
   trivy:
     runs-on: ubuntu-latest

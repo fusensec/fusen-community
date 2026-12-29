@@ -48,8 +48,7 @@ RUN pip install semgrep \
 # from the deployment's SEMGREP_APP_TOKEN (compose build args). A
 # missing token is a hard build failure — no silent OSS fallback.
 ARG SKIP_SEMGREP_PRO=1
-ARG SEMGREP_APP_TOKEN=""
-RUN if [ "$SKIP_SEMGREP_PRO" = "1" ]; then \
+RUN --mount=type=secret,id=semgrep_token,env=SEMGREP_APP_TOKEN if [ "$SKIP_SEMGREP_PRO" = "1" ]; then \
         echo "SKIP_SEMGREP_PRO=1: using Semgrep OSS engine"; \
     elif [ -z "$SEMGREP_APP_TOKEN" ]; then \
         echo "ERROR: SEMGREP_APP_TOKEN is required to install Semgrep Pro." \

@@ -15,7 +15,7 @@ RUN npm run build
 
 
 # Stage 2: serve
-FROM nginx:1.27-alpine
+FROM nginx:1.31-alpine
 
 RUN rm -f /etc/nginx/conf.d/default.conf
 COPY nginx.conf /etc/nginx/conf.d/scanner.conf

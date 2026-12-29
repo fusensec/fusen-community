@@ -30,6 +30,4 @@ wappalyzer-python3>=0.0.11
 sqlmap-tamper-framework>=2.1.0
 # Extra SAST tools (installed via the worker image; declared here
 # for pip-installable ones)
-bandit>=1.7
 # Infrastructure-as-code scanning
-checkov>=3.2

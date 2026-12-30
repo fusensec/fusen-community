@@ -1,7 +1,7 @@
 # The base image only provides browser system libraries. Chromium itself is
 # installed at build time from the resolved Playwright version below, so any
 # host OS / base tag works without version coupling.
-FROM mcr.microsoft.com/playwright/python:v1.66.1-jammy
+FROM mcr.microsoft.com/playwright/python:v1.66.1-noble
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \

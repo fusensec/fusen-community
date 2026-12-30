@@ -17,7 +17,7 @@ RUN npm run build
 # Stage 2: serve
 FROM nginx:1.31-alpine
 
-RUN rm -f /etc/nginx/conf.d/default.conf
+RUN apk upgrade --no-cache && rm -f /etc/nginx/conf.d/default.conf
 COPY nginx.conf /etc/nginx/conf.d/scanner.conf
 
 COPY --from=build /app/dist /usr/share/nginx/html

@@ -37,7 +37,7 @@ RUN pip install -r requirements-cloud.txt
 
 # Browsers are installed from the resolved Playwright version, not from the
 # base image. This works on any host OS/Docker base and avoids revision skew.
-RUN python -m playwright install --with-deps chromium && rm -rf /var/lib/apt/lists/*
+RUN python -m playwright install --with-deps --only-shell chromium && rm -rf /var/lib/apt/lists/*
 
 # --- Semgrep ---
 RUN pip install semgrep \

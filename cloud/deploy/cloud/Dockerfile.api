@@ -29,4 +29,6 @@ RUN pip install -r requirements-cloud.txt
 
 EXPOSE 8000
 
+RUN useradd -m fusen && chown -R fusen:fusen /app
+USER fusen
 CMD ["uvicorn", "cloud.main:app", "--host", "0.0.0.0", "--port", "8000"]

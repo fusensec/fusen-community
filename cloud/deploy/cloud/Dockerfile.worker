@@ -159,4 +159,6 @@ RUN bash -c 'set -e; \
     echo "Retire.js DB OK"'
 
 RUN apt-get purge -y curl && apt-get autoremove -y && rm -rf /var/lib/apt/lists/*
+RUN useradd -m fusen && chown -R fusen:fusen /app /var/lib/trivy 2>/dev/null || true
+USER fusen
 CMD ["python", "-m", "cloud.worker.entrypoint"]

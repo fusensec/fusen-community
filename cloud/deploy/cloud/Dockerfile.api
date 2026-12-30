@@ -8,8 +8,6 @@ ENV PYTHONUNBUFFERED=1 \
 WORKDIR /app
 
 RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
-        libpq-dev \
-        curl \
     && rm -rf /var/lib/apt/lists/*
 
 # --- Base scanner dependencies (from pyproject.toml) ---

@@ -158,4 +158,5 @@ RUN bash -c 'set -e; \
     fi; \
     echo "Retire.js DB OK"'
 
+RUN apt-get purge -y curl && apt-get autoremove -y && rm -rf /var/lib/apt/lists/*
 CMD ["python", "-m", "cloud.worker.entrypoint"]

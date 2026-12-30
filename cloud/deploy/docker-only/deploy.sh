@@ -22,7 +22,7 @@ docker compose up -d
 
 echo "Waiting for API health..."
 for i in $(seq 1 30); do
-  if docker compose exec -T api curl -fsS http://localhost:8000/healthz >/dev/null 2>&1; then
+  if docker compose exec -T api python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz')" >/dev/null 2>&1; then
     echo "API healthy"
     break
   fi

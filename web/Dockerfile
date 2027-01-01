@@ -27,5 +27,6 @@ EXPOSE 80
 HEALTHCHECK --interval=15s --timeout=3s --retries=3 \
     CMD wget -qO- http://localhost/healthz || exit 1
 
+RUN chown -R nginx:nginx /var/cache/nginx /run /var/log/nginx
 USER nginx
 CMD ["nginx", "-g", "daemon off;"]

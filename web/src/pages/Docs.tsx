@@ -448,7 +448,7 @@ docker compose up -d --build`}</Code>
           <b>External tools:</b> <code className="text-sky-300">pip install -e .</code>
           installs Python dependencies only. Run
           <code className="text-sky-300">fusen setup</code> once to auto-install
-          Semgrep (pip), pinned Trivy 0.71.2 / Gitleaks 8.21.2 binaries
+          Semgrep (pip), pinned Trivy 0.77.0 / Gitleaks 8.30.1 binaries
           (SHA-256 verified, into ~/.local/bin) and Playwright Chromium;
           <code className="text-sky-300">fusen doctor</code> verifies them.
           Bandit, gosec, Brakeman and Checkov/IaC are Enterprise-only.

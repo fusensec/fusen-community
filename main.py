@@ -458,9 +458,15 @@ def _incomplete_warnings(warnings):  # SAST_OUTPUT_EXIT_NOPROXY
 
 def _install_binary_tool(name, version, asset_by_platform, repo):
     """Download pinned release binary to ~/.local/bin; skip if present."""
-    import platform, shutil, tarfile, tempfile, urllib.request
-    if shutil.which(name) or (Path.home()/".local"/"bin"/name).exists():
-        print(f"{name} already installed"); return 0
+    import platform, shutil, subprocess, tarfile, tempfile, urllib.request
+    existing=Path.home()/".local"/"bin"/name
+    if existing.exists():
+        try:
+            out=subprocess.run([str(existing),"--version"],capture_output=True,text=True,timeout=10).stdout+subprocess.run([str(existing),"version"],capture_output=True,text=True,timeout=10).stdout
+        except Exception: out=""
+        if version in out:
+            print(f"{name} {version} already installed"); return 0
+        print(f"{name} old version, upgrading to {version}")
     key=(platform.system().lower(), platform.machine().lower())
     asset=asset_by_platform.get(key)
     if not asset:
@@ -491,18 +497,18 @@ def run_setup(args) -> int:
         print(f"pip installing: {' '.join(pkgs)}")
         return subprocess.run([sys.executable,"-m","pip","install",*pkgs]).returncode
     def _trivy():
-        return _install_binary_tool("trivy","0.71.2",{
-            ("linux","x86_64"):"trivy_0.71.2_Linux-64bit.tar.gz",
-            ("linux","aarch64"):"trivy_0.71.2_Linux-ARM64.tar.gz",
-            ("darwin","x86_64"):"trivy_0.71.2_macOS-64bit.tar.gz",
-            ("darwin","arm64"):"trivy_0.71.2_macOS-ARM64.tar.gz",
+        return _install_binary_tool("trivy","0.77.0",{
+            ("linux","x86_64"):"trivy_0.77.0_Linux-64bit.tar.gz",
+            ("linux","aarch64"):"trivy_0.77.0_Linux-ARM64.tar.gz",
+            ("darwin","x86_64"):"trivy_0.77.0_macOS-64bit.tar.gz",
+            ("darwin","arm64"):"trivy_0.77.0_macOS-ARM64.tar.gz",
         },"aquasecurity/trivy")
     def _gitleaks():
-        return _install_binary_tool("gitleaks","8.21.2",{
-            ("linux","x86_64"):"gitleaks_8.21.2_linux_x64.tar.gz",
-            ("linux","aarch64"):"gitleaks_8.21.2_linux_arm64.tar.gz",
-            ("darwin","x86_64"):"gitleaks_8.21.2_darwin_x64.tar.gz",
-            ("darwin","arm64"):"gitleaks_8.21.2_darwin_arm64.tar.gz",
+        return _install_binary_tool("gitleaks","8.30.1",{
+            ("linux","x86_64"):"gitleaks_8.30.1_linux_x64.tar.gz",
+            ("linux","aarch64"):"gitleaks_8.30.1_linux_arm64.tar.gz",
+            ("darwin","x86_64"):"gitleaks_8.30.1_darwin_x64.tar.gz",
+            ("darwin","arm64"):"gitleaks_8.30.1_darwin_arm64.tar.gz",
         },"gitleaks/gitleaks")
     def _chromium():
         print("installing Playwright Chromium (DAST browser)...")

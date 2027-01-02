@@ -1,7 +1,7 @@
 # The base image only provides browser system libraries. Chromium itself is
 # installed at build time from the resolved Playwright version below, so any
 # host OS / base tag works without version coupling.
-FROM python:3.13-slim
+FROM python:3.15-slim
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \

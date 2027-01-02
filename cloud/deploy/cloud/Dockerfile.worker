@@ -28,7 +28,7 @@ COPY correlation/ ./correlation/
 COPY config/      ./config/
 COPY cloud/       ./cloud/
 
-RUN pip install --upgrade pip \
+RUN pip install --upgrade pip setuptools wheel \
     && pip install -e .
 
 COPY cloud/deploy/cloud/requirements-cloud.txt ./requirements-cloud.txt
@@ -158,7 +158,8 @@ RUN bash -c 'set -e; \
     fi; \
     echo "Retire.js DB OK"'
 
-RUN apt-get purge -y curl && apt-get autoremove -y && rm -rf /var/lib/apt/lists/*
+RUN apt-get purge -y curl xvfb && apt-get autoremove -y && rm -rf /var/lib/apt/lists/*
+RUN pip uninstall -y setuptools wheel || true
 RUN useradd -m fusen && chown -R fusen:fusen /app /var/lib/trivy 2>/dev/null || true
 USER fusen
 CMD ["python", "-m", "cloud.worker.entrypoint"]

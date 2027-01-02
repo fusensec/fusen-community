@@ -31,3 +31,4 @@ sqlmap-tamper-framework>=2.1.0
 # Extra SAST tools (installed via the worker image; declared here
 # for pip-installable ones)
 # Infrastructure-as-code scanning
+mcp>=1.30.0

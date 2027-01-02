@@ -20,7 +20,7 @@ COPY correlation/ ./correlation/
 COPY config/      ./config/
 COPY cloud/       ./cloud/
 
-RUN pip install --upgrade pip \
+RUN pip install --upgrade pip setuptools wheel \
     && pip install -e .
 
 # --- Cloud platform dependencies (explicit list) ---
@@ -29,6 +29,7 @@ RUN pip install -r requirements-cloud.txt
 
 EXPOSE 8000
 
+RUN pip uninstall -y setuptools wheel || true
 RUN useradd -m fusen && chown -R fusen:fusen /app
 USER fusen
 CMD ["uvicorn", "cloud.main:app", "--host", "0.0.0.0", "--port", "8000"]
